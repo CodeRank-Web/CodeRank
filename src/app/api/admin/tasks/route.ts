@@ -222,7 +222,7 @@ export async function POST(request: Request) {
 
   let expectedZipName: string | null = null;
   if (requiresZip && body.expectedZipName?.trim()) {
-    const raw = body.expectedZipName.trim().replace(/[/\]/g, "");
+    const raw = body.expectedZipName.trim().replace(/[/\\]/g, "");
     expectedZipName = raw.toLowerCase().endsWith(".zip") ? raw : `${raw}.zip`;
   }
 

@@ -41,8 +41,7 @@ export async function GET(request: Request) {
   }
 
   const buffer = Buffer.from(await fileBlob.arrayBuffer());
-  const fileName = (assignment.submission_file_name || "submission.zip").replace(/["
-]/g, "");
+  const fileName = (assignment.submission_file_name || "submission.zip").replace(/["\r\n]/g, "");
 
   return new NextResponse(buffer, {
     status: 200,
