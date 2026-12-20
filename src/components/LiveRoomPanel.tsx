@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   LiveKitRoom,
   VideoConference,
@@ -30,7 +30,15 @@ interface SessionState {
   roomLabel: string;
 }
 
-function RoomControlsBar({ onLeave }: { onLeave: () => void }) {
+function RoomControlsBar({
+  onLeave,
+  isFullscreen,
+  onToggleFullscreen,
+}: {
+  onLeave: () => void;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
+}) {
   const room = useRoomContext();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled, isScreenShareEnabled } =
     useLocalParticipant();
@@ -213,6 +221,9 @@ function RoomControlsBar({ onLeave }: { onLeave: () => void }) {
             ))}
           </select>
         )}
+        <button className="btn secondary small" onClick={onToggleFullscreen}>
+          {isFullscreen ? "✕ Exit Full Screen" : "⛶ Full Screen"}
+        </button>
         <button className="btn danger small" onClick={onLeave}>
           Leave room
         </button>
@@ -246,6 +257,30 @@ export default function LiveRoomPanel({
   const [session, setSession] = useState<SessionState | null>(null);
   const [joining, setJoining] = useState(false);
   const [errText, setErrText] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const roomWrapperRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", handleFsChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFsChange);
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement && roomWrapperRef.current) {
+        await roomWrapperRef.current.requestFullscreen();
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      setIsFullscreen((prev) => !prev);
+    }
+  }, []);
 
   useEffect(() => {
     if (defaultProgramId && !session) {
@@ -285,6 +320,10 @@ export default function LiveRoomPanel({
   }, [selectedProgramId, roomKind, reviewCode]);
 
   const leaveRoom = useCallback(() => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+    setIsFullscreen(false);
     setSession(null);
   }, []);
 
@@ -310,27 +349,53 @@ export default function LiveRoomPanel({
           <span className="pill">● LiveKit SFU + TURN</span>
         </div>
 
-        <LiveKitRoom
-          serverUrl={session.url}
-          token={session.token}
-          connect={true}
-          audio={false}
-          video={false}
-          onDisconnected={leaveRoom}
-          data-lk-theme="dark"
-          style={{
-            borderRadius: 12,
-            overflow: "hidden",
-            border: "1px solid var(--line)",
-            background: "#080d18",
-          }}
+        <div
+          ref={roomWrapperRef}
+          style={
+            isFullscreen
+              ? {
+                  position: "fixed",
+                  inset: 0,
+                  zIndex: 9999,
+                  background: "#080d18",
+                  padding: 12,
+                  display: "flex",
+                  flexDirection: "column",
+                  boxSizing: "border-box",
+                }
+              : undefined
+          }
         >
-          <RoomControlsBar onLeave={leaveRoom} />
-          <RoomAudioRenderer />
-          <div style={{ height: 540 }}>
-            <VideoConference />
-          </div>
-        </LiveKitRoom>
+          <LiveKitRoom
+            serverUrl={session.url}
+            token={session.token}
+            connect={true}
+            audio={false}
+            video={false}
+            onDisconnected={leaveRoom}
+            data-lk-theme="dark"
+            style={{
+              borderRadius: isFullscreen ? 0 : 12,
+              overflow: "hidden",
+              border: isFullscreen ? "none" : "1px solid var(--line)",
+              background: "#080d18",
+              display: "flex",
+              flexDirection: "column",
+              flex: isFullscreen ? 1 : undefined,
+              height: isFullscreen ? "100%" : undefined,
+            }}
+          >
+            <RoomControlsBar
+              onLeave={leaveRoom}
+              isFullscreen={isFullscreen}
+              onToggleFullscreen={toggleFullscreen}
+            />
+            <RoomAudioRenderer />
+            <div style={{ height: isFullscreen ? "calc(100vh - 96px)" : 540, flex: 1, minHeight: 0 }}>
+              <VideoConference />
+            </div>
+          </LiveKitRoom>
+        </div>
       </div>
     );
   }
