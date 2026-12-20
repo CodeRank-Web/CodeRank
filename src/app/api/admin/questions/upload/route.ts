@@ -32,6 +32,7 @@ export async function POST(request: Request) {
 
   const formData = await request.formData();
   const file = formData.get("file");
+  const rawProgramId = formData.get("program_id");
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "No file uploaded." }, { status: 400 });
   }
@@ -40,6 +41,17 @@ export async function POST(request: Request) {
   }
 
   const admin = createAdminClient();
+  let programId = typeof rawProgramId === "string" && rawProgramId.trim() ? rawProgramId.trim() : "";
+  if (!programId) {
+    const { data: firstProg } = await admin
+      .from("programs")
+      .select("id")
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    programId = firstProg?.id ?? "";
+  }
+
   const safeName = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
   const buffer = Buffer.from(await file.arrayBuffer());
 
@@ -57,10 +69,9 @@ export async function POST(request: Request) {
     );
   }
 
-  // If CSV, also bulk-import rows with columns:
-  // title,difficulty,statement,points,sample_input,sample_output
+  // If CSV, also bulk-import rows into the active program's isolated Question Bank
   let importedCount = 0;
-  if (file.name.toLowerCase().endsWith(".csv")) {
+  if (file.name.toLowerCase().endsWith(".csv") && programId) {
     const text = buffer.toString("utf-8");
     const lines = text
       .split(/\r?\n/)
@@ -94,6 +105,7 @@ export async function POST(request: Request) {
           const { data: q } = await admin
             .from("questions")
             .insert({
+              program_id: programId,
               title,
               difficulty,
               statement,

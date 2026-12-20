@@ -2,18 +2,28 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
+  const programId = new URL(request.url).searchParams.get("programId");
   const admin = createAdminClient();
   const { data, error } = await admin
     .from("candidate_windows")
-    .select("*, profiles(id, full_name, email), assessments(id, name, duration_minutes, status)")
+    .select("*, profiles(id, full_name, email, program_id), assessments(id, name, duration_minutes, status, program_id)")
     .order("starts_at", { ascending: true });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ windows: data ?? [] });
+
+  const rows = data ?? [];
+  const filtered = programId
+    ? rows.filter((w) => {
+        const a = w.assessments as { program_id?: string } | null;
+        return a?.program_id === programId;
+      })
+    : rows;
+
+  return NextResponse.json({ windows: filtered });
 }
 
 export async function POST(request: Request) {
@@ -38,6 +48,23 @@ export async function POST(request: Request) {
   }
 
   const admin = createAdminClient();
+
+  const [{ data: cand }, { data: assess }] = await Promise.all([
+    admin.from("profiles").select("id, role, program_id").eq("id", body.user_id).maybeSingle(),
+    admin.from("assessments").select("id, program_id").eq("id", body.assessment_id).maybeSingle(),
+  ]);
+
+  if (!cand || !assess) {
+    return NextResponse.json({ error: "Candidate or assessment not found." }, { status: 404 });
+  }
+
+  if (cand.role === "candidate" && cand.program_id !== assess.program_id) {
+    return NextResponse.json(
+      { error: "Cannot assign an assessment from a different program to this candidate." },
+      { status: 400 }
+    );
+  }
+
   const { data, error } = await admin
     .from("candidate_windows")
     .upsert(

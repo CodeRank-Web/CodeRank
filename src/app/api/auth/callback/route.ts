@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
 
   const profile = await getProfileForUser(data.user, supabase);
   let target = `${origin}/pending`;
-  if (profile?.role === "admin" && profile.status === "approved") {
+  if ((profile?.role === "admin" || profile?.role === "superadmin") && profile.status === "approved") {
     target = `${origin}/admin`;
   } else if (profile?.status === "approved") {
     target = `${origin}/portal`;

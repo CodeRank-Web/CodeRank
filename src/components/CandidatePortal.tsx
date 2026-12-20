@@ -69,7 +69,7 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
           >
             <span className="ico">♛</span> Leaderboard
           </button>
-          {profile.role === "admin" && (
+          {(profile.role === "admin" || profile.role === "superadmin") && (
             <Link
               href="/admin"
               style={{

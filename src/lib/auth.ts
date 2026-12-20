@@ -6,6 +6,14 @@ import type { Profile } from "@/lib/types";
 
 type ServerClient = Awaited<ReturnType<typeof createClient>>;
 
+export function isAdminRole(role?: string | null): boolean {
+  return role === "admin" || role === "superadmin";
+}
+
+export function isSuperAdminRole(role?: string | null): boolean {
+  return role === "superadmin";
+}
+
 export function isBootstrapAdminEmail(email: string | undefined | null): boolean {
   if (!email) return false;
   const raw = process.env.ADMIN_EMAILS || "";
@@ -32,7 +40,7 @@ export async function getProfileForUser(
     const admin = createAdminClient();
     const { data: profile, error: selectErr } = await admin
       .from("profiles")
-      .select("*")
+      .select("*, programs(id, name, slug)")
       .eq("id", user.id)
       .maybeSingle();
 
@@ -41,13 +49,19 @@ export async function getProfileForUser(
     } else if (profile) {
       if (
         isBootstrapAdminEmail(profile.email) &&
-        (profile.role !== "admin" || profile.status !== "approved")
+        (!isAdminRole(profile.role) || profile.status !== "approved")
       ) {
+        const nextRole = isAdminRole(profile.role) ? profile.role : "superadmin";
         const { data: updated, error: updErr } = await admin
           .from("profiles")
-          .update({ role: "admin", status: "approved", rank_title: "Administrator" })
+          .update({
+            role: nextRole,
+            status: "approved",
+            program_id: null,
+            rank_title: nextRole === "superadmin" ? "Superadmin" : "Administrator",
+          })
           .eq("id", user.id)
-          .select("*")
+          .select("*, programs(id, name, slug)")
           .single();
         if (updErr) console.error("[auth] admin promote error:", updErr.message);
         return (updated as Profile) || (profile as Profile);
@@ -61,11 +75,12 @@ export async function getProfileForUser(
           email,
           full_name: fullName,
           avatar_url: (user.user_metadata?.avatar_url as string) || null,
-          role: bootstrapAdmin ? "admin" : "candidate",
+          role: bootstrapAdmin ? "superadmin" : "candidate",
           status: bootstrapAdmin ? "approved" : "pending",
-          rank_title: bootstrapAdmin ? "Administrator" : "Beginner",
+          program_id: null,
+          rank_title: bootstrapAdmin ? "Superadmin" : "Beginner",
         })
-        .select("*")
+        .select("*, programs(id, name, slug)")
         .single();
       if (upsertErr) console.error("[auth] admin profiles upsert error:", upsertErr.message);
       if (created) return created as Profile;
@@ -119,8 +134,21 @@ export async function requireAdmin(): Promise<
   if (!profile) {
     return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
-  if (profile.role !== "admin" || profile.status !== "approved") {
+  if (!isAdminRole(profile.role) || profile.status !== "approved") {
     return { error: NextResponse.json({ error: "Admin access required" }, { status: 403 }) };
+  }
+  return { profile };
+}
+
+export async function requireSuperAdmin(): Promise<
+  { profile: Profile; error?: never } | { profile?: never; error: NextResponse }
+> {
+  const profile = await getCurrentProfile();
+  if (!profile) {
+    return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
+  }
+  if (!isSuperAdminRole(profile.role) || profile.status !== "approved") {
+    return { error: NextResponse.json({ error: "Superadmin access required" }, { status: 403 }) };
   }
   return { profile };
 }

@@ -7,7 +7,7 @@ export default async function PendingPage() {
   const profile = await getCurrentProfile();
   if (!profile) redirect("/");
   if (profile.status === "approved") {
-    redirect(profile.role === "admin" ? "/admin" : "/portal");
+    redirect(profile.role === "admin" || profile.role === "superadmin" ? "/admin" : "/portal");
   }
 
   const isRejected = profile.status === "rejected";

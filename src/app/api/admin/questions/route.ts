@@ -2,16 +2,22 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
+  const programId = new URL(request.url).searchParams.get("programId");
   const admin = createAdminClient();
-  const { data, error } = await admin
+  let query = admin
     .from("questions")
-    .select("*, test_cases(*)")
+    .select("*, test_cases(*), programs(id, name, slug)")
     .order("created_at", { ascending: false });
 
+  if (programId) {
+    query = query.eq("program_id", programId);
+  }
+
+  const { data, error } = await query;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json({ questions: data ?? [] });
 }
@@ -21,6 +27,7 @@ export async function POST(request: Request) {
   if (auth.error) return auth.error;
 
   const body = (await request.json()) as {
+    program_id?: string;
     title?: string;
     difficulty?: "Easy" | "Medium" | "Hard";
     statement?: string;
@@ -41,9 +48,25 @@ export async function POST(request: Request) {
   }
 
   const admin = createAdminClient();
+  let programId = body.program_id;
+  if (!programId) {
+    const { data: firstProg } = await admin
+      .from("programs")
+      .select("id")
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    programId = firstProg?.id;
+  }
+
+  if (!programId) {
+    return NextResponse.json({ error: "Program is required." }, { status: 400 });
+  }
+
   const { data: question, error } = await admin
     .from("questions")
     .insert({
+      program_id: programId,
       title: body.title.trim(),
       difficulty: body.difficulty || "Medium",
       statement: body.statement.trim(),
@@ -56,14 +79,13 @@ export async function POST(request: Request) {
       sample_output: body.sample_output ?? "",
       created_by: auth.profile.id,
     })
-    .select("*")
+    .select("*, programs(id, name, slug)")
     .single();
 
   if (error || !question) {
     return NextResponse.json({ error: error?.message || "Failed to create question" }, { status: 500 });
   }
 
-  // Insert explicit test cases, or auto-create a sample test case from sample_input/sample_output
   const rawCases =
     body.test_cases && body.test_cases.length > 0
       ? body.test_cases

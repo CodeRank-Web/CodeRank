@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import type {
+  Program,
   Profile,
   Question,
   Assessment,
@@ -14,6 +15,7 @@ import type {
 
 type AdminTab =
   | "overview"
+  | "programs"
   | "candidates"
   | "questions"
   | "assessments"
@@ -57,6 +59,20 @@ function toDatetimeLocal(iso: string) {
 export default function AdminConsole({ adminProfile }: { adminProfile: Profile }) {
   const [tab, setTab] = useState<AdminTab>("overview");
   const [toastMsg, setToastMsg] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  const isSuperAdmin = adminProfile.role === "superadmin";
+
+  const [programs, setPrograms] = useState<Program[]>([]);
+  const [activeProgramId, setActiveProgramId] = useState<string>("");
+  const [newProgName, setNewProgName] = useState("");
+  const [newProgDesc, setNewProgDesc] = useState("");
+
+  // Mandatory program selection modal when approving a candidate or demoting an admin
+  const [programActionModal, setProgramActionModal] = useState<{
+    candidate: Profile;
+    mode: "approve" | "demote";
+  } | null>(null);
+  const [modalProgramId, setModalProgramId] = useState("");
 
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [candidates, setCandidates] = useState<Profile[]>([]);
@@ -114,16 +130,22 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
   const refreshAll = useCallback(async () => {
     try {
-      const [ovR, candR, qR, aR, wR, subR, lbR, setR] = await Promise.all([
-        fetch("/api/admin/overview"),
-        fetch("/api/admin/candidates"),
-        fetch("/api/admin/questions"),
-        fetch("/api/admin/assessments"),
-        fetch("/api/admin/windows"),
-        fetch("/api/admin/submissions"),
-        fetch("/api/leaderboard"),
+      const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
+      const [progR, ovR, candR, qR, aR, wR, subR, lbR, setR] = await Promise.all([
+        fetch("/api/admin/programs"),
+        fetch(`/api/admin/overview${qs}`),
+        fetch(`/api/admin/candidates${qs}`),
+        fetch(`/api/admin/questions${qs}`),
+        fetch(`/api/admin/assessments${qs}`),
+        fetch(`/api/admin/windows${qs}`),
+        fetch(`/api/admin/submissions${qs}`),
+        fetch(`/api/leaderboard${qs}`),
         fetch("/api/admin/settings"),
       ]);
+      if (progR.ok) {
+        const progList: Program[] = (await progR.json()).programs ?? [];
+        setPrograms(progList);
+      }
       if (ovR.ok) setOverview(await ovR.json());
       if (candR.ok) setCandidates((await candR.json()).candidates ?? []);
       if (qR.ok) setQuestions((await qR.json()).questions ?? []);
@@ -135,13 +157,35 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     } catch {
       notify("Failed to load workspace data.", true);
     }
-  }, [notify]);
+  }, [activeProgramId, notify]);
 
   useEffect(() => {
     refreshAll();
   }, [refreshAll]);
 
-  async function updateCandidate(id: string, patch: { status?: string; role?: string }) {
+  async function updateCandidate(
+    id: string,
+    patch: { status?: string; role?: string; program_id?: string | null }
+  ) {
+    // Intercept approval or admin->candidate demotion if no program was selected yet
+    const target = candidates.find((c) => c.id === id) ?? overview?.recentCandidates.find((c) => c.id === id);
+    if (patch.status === "approved" && !patch.program_id && target && target.role === "candidate") {
+      if (!isSuperAdmin) {
+        return notify("Only superadmin can approve candidates and assign a program.", true);
+      }
+      setModalProgramId(activeProgramId || programs[0]?.id || "");
+      setProgramActionModal({ candidate: target, mode: "approve" });
+      return;
+    }
+    if (patch.role === "candidate" && !patch.program_id && target) {
+      if (!isSuperAdmin) {
+        return notify("Only superadmin can demote admins to candidate.", true);
+      }
+      setModalProgramId(activeProgramId || programs[0]?.id || "");
+      setProgramActionModal({ candidate: target, mode: "demote" });
+      return;
+    }
+
     const res = await fetch(`/api/admin/candidates/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -149,7 +193,64 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     });
     const data = await res.json();
     if (!res.ok) return notify(data.error || "Update failed", true);
-    notify("Candidate updated.");
+    notify("Member updated.");
+    refreshAll();
+  }
+
+  async function handleConfirmProgramAction() {
+    if (!programActionModal) return;
+    if (!modalProgramId) {
+      return notify("Please select a program first.", true);
+    }
+    const { candidate, mode } = programActionModal;
+    const payload =
+      mode === "approve"
+        ? { status: "approved", program_id: modalProgramId }
+        : { role: "candidate", program_id: modalProgramId };
+    const res = await fetch(`/api/admin/candidates/${candidate.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) return notify(data.error || "Update failed", true);
+    setProgramActionModal(null);
+    notify(
+      mode === "approve"
+        ? `${candidate.full_name} approved and assigned to program.`
+        : `${candidate.full_name} set to candidate and assigned to program.`
+    );
+    refreshAll();
+  }
+
+  async function handleCreateProgram() {
+    if (!newProgName.trim()) return notify("Enter a program name.", true);
+    const res = await fetch("/api/admin/programs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: newProgName, description: newProgDesc }),
+    });
+    const data = await res.json();
+    if (!res.ok) return notify(data.error || "Could not create program", true);
+    setNewProgName("");
+    setNewProgDesc("");
+    notify(`Program "${data.program.name}" created.`);
+    refreshAll();
+  }
+
+  async function handleDeleteProgram(id: string, name: string) {
+    if (
+      !window.confirm(
+        `Delete program "${name}"? All questions, assessments, windows, and submissions inside this program will be permanently deleted.`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/admin/programs/${id}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return notify(data.error || "Could not delete program", true);
+    if (activeProgramId === id) setActiveProgramId("");
+    notify(`Program "${name}" deleted.`);
     refreshAll();
   }
 
@@ -157,8 +258,10 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadStatus(`Uploading ${file.name}...`);
+    const targetProgramId = activeProgramId || programs[0]?.id || "";
     const fd = new FormData();
     fd.append("file", file);
+    if (targetProgramId) fd.append("program_id", targetProgramId);
     const res = await fetch("/api/admin/questions/upload", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok) {
@@ -191,10 +294,13 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
       }
     }
 
+    const targetProgramId = activeProgramId || programs[0]?.id;
+    if (!targetProgramId) return notify("Create a program first.", true);
     const res = await fetch("/api/admin/questions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        program_id: targetProgramId,
         title: qTitle,
         difficulty: qDifficulty,
         statement: qStatement,
@@ -226,10 +332,13 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
   async function handleCreateAssessment() {
     if (!aName.trim()) return notify("Enter an assessment name.", true);
+    const targetProgramId = activeProgramId || programs[0]?.id;
+    if (!targetProgramId) return notify("Create a program first.", true);
     const res = await fetch("/api/admin/assessments", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        program_id: targetProgramId,
         name: aName,
         description: aDesc,
         duration_minutes: aDuration,
@@ -334,8 +443,11 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   const approvedCandidates = candidates.filter((c) => c.status === "approved");
   const maxPoints = Math.max(100, ...leaderboard.map((l) => l.points));
 
+  const activeProgram = programs.find((p) => p.id === activeProgramId) ?? null;
+
   const navItems: Array<{ id: AdminTab; label: string; ico: string; badge?: number }> = [
     { id: "overview", label: "Overview", ico: "▦" },
+    { id: "programs", label: "Programs", ico: "◈", badge: programs.length },
     { id: "candidates", label: "Candidates", ico: "♙", badge: pendingCandidates.length },
     { id: "questions", label: "Question bank", ico: "▤" },
     { id: "assessments", label: "Assessments & windows", ico: "◷" },
@@ -355,7 +467,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
         <div className="nav">
           <div className="nav-label">Workspace</div>
-          {navItems.slice(0, 6).map((item) => (
+          {navItems.slice(0, 7).map((item) => (
             <button
               key={item.id}
               className={tab === item.id ? "active" : ""}
@@ -401,7 +513,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
             <strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis" }}>
               {adminProfile.full_name}
             </strong>
-            <small>Administrator</small>
+            <small>{isSuperAdmin ? "Superadmin" : "Administrator"}</small>
           </div>
         </div>
       </aside>
@@ -412,7 +524,30 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
             CodeRank <span style={{ color: "#53627d" }}>/</span> <strong>{crumbLabel}</strong>
           </div>
           <div className="top-actions">
-            <span className="pill">● Live Supabase backend</span>
+            <select
+              aria-label="Active Program"
+              value={activeProgramId}
+              onChange={(e) => {
+                setActiveProgramId(e.target.value);
+                setASelectedQuestions([]);
+              }}
+              style={{
+                background: "#0c1425",
+                color: "var(--text)",
+                border: "1px solid var(--line)",
+                borderRadius: 8,
+                padding: "6px 10px",
+                fontSize: 12,
+              }}
+            >
+              <option value="">All programs ({programs.length})</option>
+              {programs.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Program: {p.name}
+                </option>
+              ))}
+            </select>
+            <span className="pill">{isSuperAdmin ? "★ Superadmin" : "● Admin (All Programs)"}</span>
             <SignOutButton />
           </div>
         </header>
@@ -640,7 +775,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                 <div className="table-wrap">
                   <table>
                     <thead>
-                      <tr><th>MEMBER</th><th>EMAIL</th><th>ROLE</th><th>RANK</th><th>POINTS</th><th>ACTION</th></tr>
+                      <tr><th>MEMBER</th><th>EMAIL</th><th>ROLE</th><th>PROGRAM</th><th>RANK</th><th>POINTS</th><th>ACTION</th></tr>
                     </thead>
                     <tbody>
                       {approvedCandidates.map((c) => (
@@ -653,22 +788,48 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                           </td>
                           <td>{c.email}</td>
                           <td><span className="pill">{c.role}</span></td>
+                          <td>
+                            {c.role === "admin" || c.role === "superadmin" ? (
+                              <span className="pill">All programs</span>
+                            ) : isSuperAdmin ? (
+                              <select
+                                value={c.program_id ?? ""}
+                                onChange={(e) =>
+                                  updateCandidate(c.id, { program_id: e.target.value })
+                                }
+                                style={{
+                                  background: "#0c1425",
+                                  color: "var(--text)",
+                                  border: "1px solid var(--line)",
+                                  borderRadius: 8,
+                                  padding: "4px 8px",
+                                  fontSize: 12,
+                                }}
+                              >
+                                <option value="" disabled>Unassigned</option>
+                                {programs.map((p) => (
+                                  <option key={p.id} value={p.id}>{p.name}</option>
+                                ))}
+                              </select>
+                            ) : (
+                              <span className="pill">{c.programs?.name ?? "Unassigned"}</span>
+                            )}
+                          </td>
                           <td className="rank">{c.rank_title}</td>
                           <td>{c.points}</td>
                           <td>
                             <div className="actions">
-                              {c.role === "candidate" ? (
+                              {isSuperAdmin && c.role === "candidate" && (
                                 <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "admin" })}>
                                   Make admin
                                 </button>
-                              ) : (
-                                c.id !== adminProfile.id && (
-                                  <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "candidate" })}>
-                                    Set candidate
-                                  </button>
-                                )
                               )}
-                              {c.id !== adminProfile.id && (
+                              {isSuperAdmin && c.role === "admin" && c.id !== adminProfile.id && (
+                                <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "candidate" })}>
+                                  Set candidate
+                                </button>
+                              )}
+                              {c.id !== adminProfile.id && c.role !== "superadmin" && (
                                 <button className="btn danger small" onClick={() => updateCandidate(c.id, { status: "rejected" })}>
                                   Revoke
                                 </button>
@@ -1068,6 +1229,96 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
             </section>
           )}
 
+          {/* PROGRAMS (MULTI-PROGRAM MANAGEMENT) */}
+          {tab === "programs" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">MULTI-PROGRAM ARCHITECTURE</div>
+                  <h1>Programs</h1>
+                  <p className="sub">
+                    Each program has isolated candidates, question banks, assessments, and leaderboards. All admins can access every program.
+                  </p>
+                </div>
+                {activeProgram && (
+                  <button className="btn secondary" onClick={() => setActiveProgramId("")}>
+                    Show all programs
+                  </button>
+                )}
+              </div>
+
+              {isSuperAdmin && (
+                <div className="panel">
+                  <h3>Create new program</h3>
+                  <p className="hint">Only superadmin can create or delete isolated programs.</p>
+                  <div className="form-grid">
+                    <div className="field">
+                      <label>Program name</label>
+                      <input
+                        value={newProgName}
+                        onChange={(e) => setNewProgName(e.target.value)}
+                        placeholder="e.g. DSA Cohort 2027"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Description</label>
+                      <input
+                        value={newProgDesc}
+                        onChange={(e) => setNewProgDesc(e.target.value)}
+                        placeholder="Short summary of this program"
+                      />
+                    </div>
+                  </div>
+                  <div style={{ marginTop: 12 }}>
+                    <button className="btn" onClick={handleCreateProgram}>
+                      ＋ Create program
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="panel">
+                <h3>Active programs ({programs.length})</h3>
+                <div className="list">
+                  {programs.map((p) => (
+                    <div className="list-item" key={p.id}>
+                      <div>
+                        <strong>
+                          {p.name}{" "}
+                          {activeProgramId === p.id && <span className="pill">Selected</span>}
+                        </strong>
+                        <small>
+                          {p.description || "Isolated program workspace"} · {p.candidate_count ?? 0} candidates · {p.question_count ?? 0} questions · {p.assessment_count ?? 0} assessments
+                        </small>
+                      </div>
+                      <div className="actions">
+                        <button
+                          className="btn secondary small"
+                          onClick={() => {
+                            setActiveProgramId(p.id);
+                            setTab("overview");
+                            notify(`Switched workspace to ${p.name}`);
+                          }}
+                        >
+                          Open workspace
+                        </button>
+                        {isSuperAdmin && programs.length > 1 && (
+                          <button
+                            className="btn danger small"
+                            onClick={() => handleDeleteProgram(p.id, p.name)}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {programs.length === 0 && <div className="empty">No programs found.</div>}
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* SETTINGS */}
           {tab === "settings" && settings && (
             <section>
@@ -1153,6 +1404,51 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
           )}
         </div>
       </main>
+
+      {/* MANDATORY PROGRAM ASSIGNMENT MODAL (APPROVE / DEMOTE) */}
+      {programActionModal && (
+        <div className="modal-back" onClick={() => setProgramActionModal(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3 style={{ margin: 0 }}>
+                {programActionModal.mode === "approve"
+                  ? "Approve candidate & assign program"
+                  : "Demote admin to candidate"}
+              </h3>
+              <button className="close" onClick={() => setProgramActionModal(null)}>×</button>
+            </div>
+            <p className="hint" style={{ marginTop: 4 }}>
+              {programActionModal.mode === "approve"
+                ? `Assign ${programActionModal.candidate.full_name} (${programActionModal.candidate.email}) to a specific program before granting access.`
+                : `Select which isolated program ${programActionModal.candidate.full_name} will belong to as a candidate.`}
+            </p>
+            <div className="form-grid" style={{ marginTop: 12 }}>
+              <div className="field full">
+                <label>Assigned program (required)</label>
+                <select
+                  value={modalProgramId}
+                  onChange={(e) => setModalProgramId(e.target.value)}
+                >
+                  <option value="">Choose a program...</option>
+                  {programs.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="actions" style={{ marginTop: 18 }}>
+              <button className="btn success" onClick={handleConfirmProgramAction}>
+                {programActionModal.mode === "approve" ? "Approve & assign" : "Confirm demotion"}
+              </button>
+              <button className="btn secondary" onClick={() => setProgramActionModal(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CREATE ASSESSMENT MODAL */}
       {showAssessmentModal && (

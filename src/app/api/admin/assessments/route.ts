@@ -2,13 +2,24 @@ import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-export async function GET() {
+export async function GET(request: Request) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
+  const programId = new URL(request.url).searchParams.get("programId");
   const admin = createAdminClient();
+
+  let aQuery = admin
+    .from("assessments")
+    .select("*, programs(id, name, slug)")
+    .order("created_at", { ascending: false });
+
+  if (programId) {
+    aQuery = aQuery.eq("program_id", programId);
+  }
+
   const [{ data: assessments, error }, { data: aqs }, { data: windows }] = await Promise.all([
-    admin.from("assessments").select("*").order("created_at", { ascending: false }),
+    aQuery,
     admin.from("assessment_questions").select("assessment_id, question_id"),
     admin.from("candidate_windows").select("assessment_id"),
   ]);
@@ -42,6 +53,7 @@ export async function POST(request: Request) {
   if (auth.error) return auth.error;
 
   const body = (await request.json()) as {
+    program_id?: string;
     name?: string;
     description?: string;
     duration_minutes?: number;
@@ -58,16 +70,46 @@ export async function POST(request: Request) {
   }
 
   const admin = createAdminClient();
+  let programId = body.program_id;
+  if (!programId) {
+    const { data: firstProg } = await admin
+      .from("programs")
+      .select("id")
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    programId = firstProg?.id;
+  }
+
+  if (!programId) {
+    return NextResponse.json({ error: "Program is required." }, { status: 400 });
+  }
+
+  if (body.question_ids && body.question_ids.length > 0) {
+    const { data: qRows } = await admin
+      .from("questions")
+      .select("id, program_id")
+      .in("id", body.question_ids);
+    const mismatch = (qRows ?? []).some((q) => q.program_id !== programId);
+    if (mismatch) {
+      return NextResponse.json(
+        { error: "All selected questions must belong to the same program." },
+        { status: 400 }
+      );
+    }
+  }
+
   const { data: assessment, error } = await admin
     .from("assessments")
     .insert({
+      program_id: programId,
       name: body.name.trim(),
       description: body.description?.trim() ?? "",
       duration_minutes: Math.max(5, Number(body.duration_minutes) || 60),
       status: body.status || "Live",
       created_by: auth.profile.id,
     })
-    .select("*")
+    .select("*, programs(id, name, slug)")
     .single();
 
   if (error || !assessment) {
@@ -84,7 +126,6 @@ export async function POST(request: Request) {
     );
   }
 
-  // Optionally create initial candidate time windows
   if (body.assign_mode && body.assign_mode !== "none" && body.starts_at && body.ends_at) {
     const start = new Date(body.starts_at);
     const end = new Date(body.ends_at);
@@ -95,10 +136,18 @@ export async function POST(request: Request) {
           .from("profiles")
           .select("id")
           .eq("status", "approved")
-          .eq("role", "candidate");
+          .eq("role", "candidate")
+          .eq("program_id", programId);
         targetUserIds = (approved ?? []).map((u) => u.id);
       } else if (body.assign_mode === "single" && body.candidate_id) {
-        targetUserIds = [body.candidate_id];
+        const { data: cand } = await admin
+          .from("profiles")
+          .select("id, program_id, role")
+          .eq("id", body.candidate_id)
+          .maybeSingle();
+        if (cand && (cand.role !== "candidate" || cand.program_id === programId)) {
+          targetUserIds = [cand.id];
+        }
       }
 
       if (targetUserIds.length > 0) {

@@ -1,5 +1,17 @@
-export type UserRole = "admin" | "candidate";
+export type UserRole = "superadmin" | "admin" | "candidate";
 export type UserStatus = "pending" | "approved" | "rejected";
+
+export interface Program {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  created_by?: string | null;
+  created_at: string;
+  candidate_count?: number;
+  question_count?: number;
+  assessment_count?: number;
+}
 
 export interface Profile {
   id: string;
@@ -8,6 +20,8 @@ export interface Profile {
   avatar_url: string | null;
   role: UserRole;
   status: UserStatus;
+  program_id?: string | null;
+  programs?: Pick<Program, "id" | "name" | "slug"> | null;
   rank_title: string;
   points: number;
   completed_assessments: number;
@@ -25,6 +39,8 @@ export interface TestCase {
 
 export interface Question {
   id: string;
+  program_id?: string;
+  programs?: Pick<Program, "id" | "name" | "slug"> | null;
   title: string;
   difficulty: "Easy" | "Medium" | "Hard";
   statement: string;
@@ -40,6 +56,8 @@ export interface Question {
 
 export interface Assessment {
   id: string;
+  program_id?: string;
+  programs?: Pick<Program, "id" | "name" | "slug"> | null;
   name: string;
   description: string;
   duration_minutes: number;
@@ -66,8 +84,8 @@ export interface CandidateWindow {
   submitted_at: string | null;
   status: "Scheduled" | "In Progress" | "Submitted" | "Expired";
   drafts: Record<string, DraftEntry>;
-  profiles?: Pick<Profile, "id" | "full_name" | "email">;
-  assessments?: Pick<Assessment, "id" | "name" | "duration_minutes" | "status">;
+  profiles?: Pick<Profile, "id" | "full_name" | "email" | "program_id">;
+  assessments?: Pick<Assessment, "id" | "name" | "duration_minutes" | "status" | "program_id">;
 }
 
 export interface Submission {
@@ -87,9 +105,9 @@ export interface Submission {
   verdict: string;
   execution_ms: number | null;
   created_at: string;
-  profiles?: Pick<Profile, "full_name" | "email">;
+  profiles?: Pick<Profile, "full_name" | "email" | "program_id">;
   questions?: Pick<Question, "title" | "points">;
-  assessments?: Pick<Assessment, "name">;
+  assessments?: Pick<Assessment, "name" | "program_id">;
 }
 
 export interface PlatformSettings {

@@ -9,7 +9,7 @@ export default async function HomePage({
 }) {
   const profile = await getCurrentProfile();
   if (profile) {
-    if (profile.role === "admin" && profile.status === "approved") {
+    if ((profile.role === "admin" || profile.role === "superadmin") && profile.status === "approved") {
       redirect("/admin");
     }
     if (profile.status === "approved") {

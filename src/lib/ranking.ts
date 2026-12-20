@@ -59,7 +59,7 @@ export async function recalculateCandidateRank(userId: string) {
     .single();
 
   const rankTitle =
-    currentProfile?.role === "admin"
+    (currentProfile?.role === "admin" || currentProfile?.role === "superadmin")
       ? "Administrator"
       : computeRankTitle(avgPct, completedCount, threshold, minCompleted);
 
