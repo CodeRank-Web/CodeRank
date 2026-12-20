@@ -94,7 +94,6 @@ export async function POST(request: Request) {
     canPublish: true,
     canPublishData: true,
     canSubscribe: true,
-    canPublishSources: ["microphone", "camera", "screen_share", "screen_share_audio"],
   });
 
   const jwt = await token.toJwt();

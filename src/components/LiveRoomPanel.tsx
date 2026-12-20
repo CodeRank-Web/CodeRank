@@ -9,9 +9,9 @@ import {
   useRoomContext,
 } from "@livekit/components-react";
 import {
+  Room,
   RoomEvent,
   VideoPresets,
-  type LocalTrackPublication,
 } from "livekit-client";
 import "@livekit/components-styles";
 import type { Program } from "@/lib/types";
@@ -44,14 +44,14 @@ function RoomControlsBar({ onLeave }: { onLeave: () => void }) {
 
   const refreshDevices = useCallback(async () => {
     try {
-      const mics = await room.getLocalDevices("audioinput");
-      const cams = await room.getLocalDevices("videoinput");
+      const mics = await Room.getLocalDevices("audioinput");
+      const cams = await Room.getLocalDevices("videoinput");
       setAudioInputs(mics);
       setVideoInputs(cams);
     } catch {
       // Devices list may require permission grant first
     }
-  }, [room]);
+  }, []);
 
   useEffect(() => {
     refreshDevices();
@@ -100,14 +100,9 @@ function RoomControlsBar({ onLeave }: { onLeave: () => void }) {
       if (!isScreenShareEnabled) {
         await localParticipant.setScreenShareEnabled(true, {
           audio: true,
-          resolution: VideoPresets.fhd.resolution,
+          resolution: VideoPresets.h1080.resolution,
           contentHint: "detail",
         });
-        // Tune encoder bitrate so code text stays razor-sharp
-        const pub = localParticipant.getTrackPublication(
-          localParticipant.trackPublications.values().next().value?.source as never
-        ) as LocalTrackPublication | undefined;
-        void pub;
       } else {
         await localParticipant.setScreenShareEnabled(false);
       }
