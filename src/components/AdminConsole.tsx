@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import LiveRoomPanel from "@/components/LiveRoomPanel";
+import BanManagementPanel from "@/components/BanManagementPanel";
 import type {
   Program,
   Profile,
@@ -24,6 +25,7 @@ type AdminTab =
   | "submissions"
   | "leaderboard"
   | "live"
+  | "bans"
   | "security"
   | "settings";
 
@@ -585,6 +587,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     { id: "submissions", label: "Submissions", ico: "▣" },
     { id: "leaderboard", label: "Leaderboard", ico: "♛" },
     { id: "live", label: "Live room", ico: "🎙" },
+    { id: "bans", label: "Bans & moderation", ico: "⛔" },
     { id: "security", label: "File security", ico: "🛡" },
     { id: "settings", label: "Settings", ico: "⚙" },
   ];
@@ -600,7 +603,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
         <div className="nav">
           <div className="nav-label">Workspace</div>
-          {navItems.slice(0, 8).map((item) => (
+          {navItems.slice(0, 9).map((item) => (
             <button
               key={item.id}
               className={tab === item.id ? "active" : ""}
@@ -1485,6 +1488,22 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
             </section>
           )}
 
+          {/* USER BAN MANAGEMENT (MODULE 4: BAN, UNBAN, REMOVE & AUDIT LOG) */}
+          {tab === "bans" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">ACCESS &amp; MODERATION</div>
+                  <h1>Bans &amp; User Moderation</h1>
+                  <p className="sub">
+                    Issue temporary or permanent bans, lift restrictions, permanently remove users, and review the ban audit log.
+                  </p>
+                </div>
+                <span className="pill">● Module 4</span>
+              </div>
+              <BanManagementPanel />
+            </section>
+          )}
           {/* FILE SECURITY (MODULE 5: VIRUSTOTAL + MCAFEE + MAGIC BYTES + SHA-256 CACHE) */}
           {tab === "security" && (
             <section>

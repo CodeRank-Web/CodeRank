@@ -1,3 +1,4 @@
+import { getActiveBan } from "@/lib/bans";
 import { NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
@@ -139,6 +140,18 @@ export async function requireApprovedUser(): Promise<
   }
   if (profile.status !== "approved") {
     return { error: NextResponse.json({ error: "Account pending approval" }, { status: 403 }) };
+  }
+  const activeBan = await getActiveBan(profile.id);
+  if (activeBan) {
+    const until = activeBan.expires_at
+      ? ` until ${new Date(activeBan.expires_at).toLocaleString()}`
+      : " permanently";
+    return {
+      error: NextResponse.json(
+        { error: `Your account is banned${until}. Reason: ${activeBan.reason}` },
+        { status: 403 }
+      ),
+    };
   }
   return { profile };
 }
