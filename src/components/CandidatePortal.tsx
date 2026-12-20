@@ -6,6 +6,7 @@ import SignOutButton from "@/components/SignOutButton";
 import LiveRoomPanel from "@/components/LiveRoomPanel";
 import CandidateTasksPanel from "@/components/CandidateTasksPanel";
 import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
+import CandidateQuestionBankPanel from "@/components/CandidateQuestionBankPanel";
 import type { Profile, CandidateWindow } from "@/lib/types";
 
 function initials(name: string) {
@@ -18,7 +19,7 @@ function initials(name: string) {
 }
 
 export default function CandidatePortal({ profile }: { profile: Profile }) {
-  const [tab, setTab] = useState<"assessments" | "tasks" | "leaderboard" | "live">("tasks");
+  const [tab, setTab] = useState<"assessments" | "tasks" | "questions" | "leaderboard" | "live">("tasks");
   const [windows, setWindows] = useState<CandidateWindow[]>([]);
   const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
   const [serverNow, setServerNow] = useState<number>(Date.now());
@@ -65,6 +66,12 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
             onClick={() => setTab("tasks")}
           >
             <span className="ico">📋</span> My tasks
+          </button>
+          <button
+            className={tab === "questions" ? "active" : ""}
+            onClick={() => setTab("questions")}
+          >
+            <span className="ico">💻</span> Question bank
           </button>
           <button
             className={tab === "leaderboard" ? "active" : ""}
@@ -117,6 +124,8 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
                 ? "My Assessments"
                 : tab === "tasks"
                 ? "My Tasks"
+                : tab === "questions"
+                ? "Question Bank"
                 : tab === "leaderboard"
                 ? "Leaderboard"
                 : "Live Room"}
@@ -131,6 +140,9 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
         <div className="mobile-nav">
           <button className={tab === "tasks" ? "active" : ""} onClick={() => setTab("tasks")}>
             My tasks
+          </button>
+          <button className={tab === "questions" ? "active" : ""} onClick={() => setTab("questions")}>
+            Question bank
           </button>
           <button className={tab === "leaderboard" ? "active" : ""} onClick={() => setTab("leaderboard")}>
             Leaderboard
@@ -300,6 +312,21 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
                 <span className="pill">● -1 pt / 15m late</span>
               </div>
               <CandidateTasksPanel />
+            </section>
+          )}
+          {tab === "questions" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">PRACTICE &amp; PROBLEM SOLVING</div>
+                  <h1>Question Bank</h1>
+                  <p className="sub">
+                    Solve practice questions from your program&apos;s question bank. Questions are read-only for candidates.
+                  </p>
+                </div>
+                <span className="pill">● Read-only</span>
+              </div>
+              <CandidateQuestionBankPanel />
             </section>
           )}
           {tab === "live" && (
