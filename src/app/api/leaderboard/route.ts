@@ -11,7 +11,7 @@ export async function GET(request: Request) {
 
   let query = admin
     .from("profiles")
-    .select("id, full_name, email, role, program_id, programs(id, name, slug), rank_title, points, completed_assessments")
+    .select("id, full_name, email, role, program_id, rank_title, points, completed_assessments")
     .eq("status", "approved")
     .eq("role", "candidate")
     .order("points", { ascending: false })
@@ -27,10 +27,23 @@ export async function GET(request: Request) {
     query = query.eq("program_id", requestedProgramId);
   }
 
-  const { data, error } = await query;
+  const [{ data, error }, { data: programs }] = await Promise.all([
+    query,
+    admin.from("programs").select("id, name, slug"),
+  ]);
+
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  return NextResponse.json({ leaderboard: data ?? [] });
+  const progMap = new Map(
+    (programs ?? []).map((p) => [p.id, { id: p.id, name: p.name, slug: p.slug }])
+  );
+
+  const enriched = (data ?? []).map((row) => ({
+    ...row,
+    programs: row.program_id ? progMap.get(row.program_id) ?? null : null,
+  }));
+
+  return NextResponse.json({ leaderboard: enriched });
 }

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { Profile } from "@/lib/types";
+import type { Profile, Program } from "@/lib/types";
 
 type ServerClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -24,6 +24,22 @@ export function isBootstrapAdminEmail(email: string | undefined | null): boolean
   return list.includes(email.trim().toLowerCase());
 }
 
+async function attachProgram(
+  admin: ReturnType<typeof createAdminClient>,
+  profile: Profile
+): Promise<Profile> {
+  if (!profile.program_id) return { ...profile, programs: null };
+  const { data: prog } = await admin
+    .from("programs")
+    .select("id, name, slug")
+    .eq("id", profile.program_id)
+    .maybeSingle();
+  return {
+    ...profile,
+    programs: (prog as Pick<Program, "id" | "name" | "slug"> | null) ?? null,
+  };
+}
+
 export async function getProfileForUser(
   user: User,
   supabase?: ServerClient
@@ -40,7 +56,7 @@ export async function getProfileForUser(
     const admin = createAdminClient();
     const { data: profile, error: selectErr } = await admin
       .from("profiles")
-      .select("*, programs(id, name, slug)")
+      .select("*")
       .eq("id", user.id)
       .maybeSingle();
 
@@ -61,12 +77,12 @@ export async function getProfileForUser(
             rank_title: nextRole === "superadmin" ? "Superadmin" : "Administrator",
           })
           .eq("id", user.id)
-          .select("*, programs(id, name, slug)")
+          .select("*")
           .single();
         if (updErr) console.error("[auth] admin promote error:", updErr.message);
-        return (updated as Profile) || (profile as Profile);
+        return attachProgram(admin, ((updated as Profile) || (profile as Profile)));
       }
-      return profile as Profile;
+      return attachProgram(admin, profile as Profile);
     } else {
       const { data: created, error: upsertErr } = await admin
         .from("profiles")
@@ -80,10 +96,10 @@ export async function getProfileForUser(
           program_id: null,
           rank_title: bootstrapAdmin ? "Superadmin" : "Beginner",
         })
-        .select("*, programs(id, name, slug)")
+        .select("*")
         .single();
       if (upsertErr) console.error("[auth] admin profiles upsert error:", upsertErr.message);
-      if (created) return created as Profile;
+      if (created) return attachProgram(admin, created as Profile);
     }
   } catch (err) {
     console.error("[auth] createAdminClient failed:", err);

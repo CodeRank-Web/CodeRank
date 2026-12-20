@@ -11,20 +11,26 @@ export async function GET(request: Request) {
 
   let aQuery = admin
     .from("assessments")
-    .select("*, programs(id, name, slug)")
+    .select("*")
     .order("created_at", { ascending: false });
 
   if (programId) {
     aQuery = aQuery.eq("program_id", programId);
   }
 
-  const [{ data: assessments, error }, { data: aqs }, { data: windows }] = await Promise.all([
-    aQuery,
-    admin.from("assessment_questions").select("assessment_id, question_id"),
-    admin.from("candidate_windows").select("assessment_id"),
-  ]);
+  const [{ data: assessments, error }, { data: programs }, { data: aqs }, { data: windows }] =
+    await Promise.all([
+      aQuery,
+      admin.from("programs").select("id, name, slug"),
+      admin.from("assessment_questions").select("assessment_id, question_id"),
+      admin.from("candidate_windows").select("assessment_id"),
+    ]);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  const progMap = new Map(
+    (programs ?? []).map((p) => [p.id, { id: p.id, name: p.name, slug: p.slug }])
+  );
 
   const qMap = new Map<string, string[]>();
   for (const row of aqs ?? []) {
@@ -40,6 +46,7 @@ export async function GET(request: Request) {
 
   const enriched = (assessments ?? []).map((a) => ({
     ...a,
+    programs: a.program_id ? progMap.get(a.program_id) ?? null : null,
     question_ids: qMap.get(a.id) ?? [],
     question_count: (qMap.get(a.id) ?? []).length,
     assigned_count: wMap.get(a.id) ?? 0,
@@ -109,7 +116,7 @@ export async function POST(request: Request) {
       status: body.status || "Live",
       created_by: auth.profile.id,
     })
-    .select("*, programs(id, name, slug)")
+    .select("*")
     .single();
 
   if (error || !assessment) {

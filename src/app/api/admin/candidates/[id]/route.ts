@@ -115,9 +115,20 @@ export async function PATCH(
     .from("profiles")
     .update(patch)
     .eq("id", id)
-    .select("*, programs(id, name, slug)")
+    .select("*")
     .single();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ candidate: data });
+
+  let programObj = null;
+  if (data?.program_id) {
+    const { data: prog } = await admin
+      .from("programs")
+      .select("id, name, slug")
+      .eq("id", data.program_id)
+      .maybeSingle();
+    programObj = prog ?? null;
+  }
+
+  return NextResponse.json({ candidate: { ...data, programs: programObj } });
 }

@@ -10,16 +10,30 @@ export async function GET(request: Request) {
   const admin = createAdminClient();
   let query = admin
     .from("questions")
-    .select("*, test_cases(*), programs(id, name, slug)")
+    .select("*, test_cases(*)")
     .order("created_at", { ascending: false });
 
   if (programId) {
     query = query.eq("program_id", programId);
   }
 
-  const { data, error } = await query;
+  const [{ data, error }, { data: programs }] = await Promise.all([
+    query,
+    admin.from("programs").select("id, name, slug"),
+  ]);
+
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ questions: data ?? [] });
+
+  const progMap = new Map(
+    (programs ?? []).map((p) => [p.id, { id: p.id, name: p.name, slug: p.slug }])
+  );
+
+  const enriched = (data ?? []).map((q) => ({
+    ...q,
+    programs: q.program_id ? progMap.get(q.program_id) ?? null : null,
+  }));
+
+  return NextResponse.json({ questions: enriched });
 }
 
 export async function POST(request: Request) {
@@ -79,7 +93,7 @@ export async function POST(request: Request) {
       sample_output: body.sample_output ?? "",
       created_by: auth.profile.id,
     })
-    .select("*, programs(id, name, slug)")
+    .select("*")
     .single();
 
   if (error || !question) {

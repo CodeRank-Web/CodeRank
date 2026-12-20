@@ -10,23 +10,46 @@ export async function GET(request: Request) {
   const admin = createAdminClient();
 
   const [
-    { data: programs },
-    { data: profiles },
-    { data: assessments },
-    { data: windows },
-    { data: submissions },
+    { data: programs, error: progErr },
+    { data: profiles, error: profErr },
+    { data: assessments, error: assessErr },
+    { data: windows, error: winErr },
+    { data: submissions, error: subErr },
   ] = await Promise.all([
     admin.from("programs").select("*").order("created_at", { ascending: true }),
-    admin.from("profiles").select("*, programs(id, name, slug)").order("created_at", { ascending: false }),
-    admin.from("assessments").select("*, programs(id, name, slug)").order("created_at", { ascending: false }),
+    admin.from("profiles").select("*").order("created_at", { ascending: false }),
+    admin.from("assessments").select("*").order("created_at", { ascending: false }),
     admin.from("candidate_windows").select("id, assessment_id, status"),
     admin.from("submissions").select("id, assessment_id"),
   ]);
 
-  const allProfiles = profiles ?? [];
+  if (progErr || profErr || assessErr || winErr || subErr) {
+    console.error("[overview] query errors:", {
+      progErr: progErr?.message,
+      profErr: profErr?.message,
+      assessErr: assessErr?.message,
+      winErr: winErr?.message,
+      subErr: subErr?.message,
+    });
+  }
+
+  const progMap = new Map(
+    (programs ?? []).map((p) => [p.id, { id: p.id, name: p.name, slug: p.slug }])
+  );
+
+  const allProfiles = (profiles ?? []).map((p) => ({
+    ...p,
+    programs: p.program_id ? progMap.get(p.program_id) ?? null : null,
+  }));
+
+  const allAssessments = (assessments ?? []).map((a) => ({
+    ...a,
+    programs: a.program_id ? progMap.get(a.program_id) ?? null : null,
+  }));
+
   const scopedAssessments = programId
-    ? (assessments ?? []).filter((a) => a.program_id === programId)
-    : assessments ?? [];
+    ? allAssessments.filter((a) => a.program_id === programId)
+    : allAssessments;
   const assessmentIds = new Set(scopedAssessments.map((a) => a.id));
 
   const scopedWindows = programId
