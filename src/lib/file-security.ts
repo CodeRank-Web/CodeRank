@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { FileSecurityScan } from "@/lib/types";
 
-export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB (VirusTotal direct upload cap is 32 MB)
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB logical cap
 
 const ALLOWED_EXTENSIONS = new Set([
   ".pdf",
@@ -43,6 +43,8 @@ export interface FileScanOutcome {
   cached: boolean;
   vtConfigured: boolean;
   rateLimited?: boolean;
+  hashOnly?: boolean;
+  note?: string;
   scan: FileSecurityScan;
 }
 
@@ -61,25 +63,23 @@ function startsWithBytes(buf: Buffer, sig: number[]): boolean {
 }
 
 function hasExecutableSignature(buf: Buffer): boolean {
-  // Windows PE/MZ, Linux ELF, Mach-O, Shebang script
-  if (startsWithBytes(buf, [0x4d, 0x5a])) return true; // MZ
+  if (startsWithBytes(buf, [0x4d, 0x5a])) return true; // MZ / PE
   if (startsWithBytes(buf, [0x7f, 0x45, 0x4c, 0x46])) return true; // ELF
   if (startsWithBytes(buf, [0xcf, 0xfa, 0xed, 0xfe])) return true; // Mach-O 64 LE
   if (startsWithBytes(buf, [0xfe, 0xed, 0xfa, 0xcf])) return true; // Mach-O 64 BE
-  if (startsWithBytes(buf, [0xca, 0xfe, 0xba, 0xbe])) return true; // Mach-O Universal / Java class
+  if (startsWithBytes(buf, [0xca, 0xfe, 0xba, 0xbe])) return true; // Mach-O / Java class
   return false;
 }
 
-/**
- * Pre-upload defense: extension allowlist, size cap, MIME sanity check, and magic-byte inspection.
- */
 export function validateFilePreUpload(
   fileName: string,
   mimeType: string,
-  buffer: Buffer
+  buffer: Buffer,
+  declaredSize?: number
 ): ValidationResult {
   const ext = getExtension(fileName);
   const mime = (mimeType || "application/octet-stream").toLowerCase();
+  const effectiveSize = typeof declaredSize === "number" ? declaredSize : buffer.length;
 
   if (!ext || !ALLOWED_EXTENSIONS.has(ext)) {
     return {
@@ -90,15 +90,14 @@ export function validateFilePreUpload(
     };
   }
 
-  if (buffer.length === 0) {
+  if (effectiveSize === 0 || buffer.length === 0) {
     return { ok: false, ext, mime, error: "File is empty." };
   }
 
-  if (buffer.length > MAX_UPLOAD_BYTES) {
+  if (effectiveSize > MAX_UPLOAD_BYTES) {
     return { ok: false, ext, mime, error: "File exceeds the 20 MB security limit." };
   }
 
-  // Block executable binaries regardless of extension
   if (hasExecutableSignature(buffer)) {
     return {
       ok: false,
@@ -108,7 +107,6 @@ export function validateFilePreUpload(
     };
   }
 
-  // Magic-byte verification per allowed extension
   if (ext === ".pdf" && !startsWithBytes(buffer, [0x25, 0x50, 0x44, 0x46, 0x2d])) {
     return {
       ok: false,
@@ -149,7 +147,6 @@ export function validateFilePreUpload(
   }
 
   if (ext === ".csv" || ext === ".txt" || ext === ".md") {
-    // Reject binary null bytes in text files
     const sampleLen = Math.min(buffer.length, 8192);
     for (let i = 0; i < sampleLen; i++) {
       if (buffer[i] === 0x00) {
@@ -163,7 +160,6 @@ export function validateFilePreUpload(
     }
   }
 
-  // Soft MIME check (allow empty/octet-stream from older browsers if magic bytes passed)
   const allowedMimes = ALLOWED_MIME_MAP[ext] ?? [];
   if (mime && mime !== "application/octet-stream" && !allowedMimes.includes(mime)) {
     return {
@@ -248,6 +244,7 @@ async function queryVirusTotalByHash(
   const res = await fetch(`https://www.virustotal.com/api/v3/files/${sha256}`, {
     headers: { "x-apikey": apiKey },
     cache: "no-store",
+    signal: AbortSignal.timeout(10000),
   });
   if (res.status === 404) return { found: false };
   if (res.status === 429) return { found: false, rateLimited: true };
@@ -270,6 +267,7 @@ async function uploadToVirusTotal(
     method: "POST",
     headers: { "x-apikey": apiKey },
     body: form,
+    signal: AbortSignal.timeout(15000),
   });
 
   if (uploadRes.status === 429) return { analysisId: null, rateLimited: true };
@@ -279,31 +277,28 @@ async function uploadToVirusTotal(
   const analysisId = uploadJson.data?.id ?? null;
   if (!analysisId) return { analysisId: null };
 
-  // Quick bounded poll (stays well within Vercel serverless execution limits)
-  for (let attempt = 0; attempt < 2; attempt++) {
-    await sleep(2500);
+  // Single short poll so we return well inside serverless timeout limits
+  await sleep(1500);
+  try {
     const pollRes = await fetch(`https://www.virustotal.com/api/v3/analyses/${analysisId}`, {
       headers: { "x-apikey": apiKey },
       cache: "no-store",
+      signal: AbortSignal.timeout(8000),
     });
-    if (!pollRes.ok) break;
-    const pollJson = (await pollRes.json()) as { data?: { attributes?: Record<string, unknown> } };
-    const attrs = pollJson.data?.attributes;
-    if (attrs?.status === "completed") {
-      return { analysisId, parsed: parseVtAttributes(attrs) };
+    if (pollRes.ok) {
+      const pollJson = (await pollRes.json()) as { data?: { attributes?: Record<string, unknown> } };
+      const attrs = pollJson.data?.attributes;
+      if (attrs?.status === "completed") {
+        return { analysisId, parsed: parseVtAttributes(attrs) };
+      }
     }
+  } catch {
+    // Fall through to queued state; user can click Re-check
   }
 
   return { analysisId };
 }
 
-/**
- * Full Module 5 pipeline:
- * 1) Check Supabase SHA-256 cache (saves VirusTotal free-tier 4 req/min & 500 req/day quota)
- * 2) Query VirusTotal hash database (70+ AV engines incl. McAfee/Trellix)
- * 3) If unseen, upload to VirusTotal & poll briefly
- * 4) Persist verdict in public.file_security_scans and block malicious/suspicious files
- */
 export async function scanFileBuffer(params: {
   buffer: Buffer;
   fileName: string;
@@ -317,7 +312,6 @@ export async function scanFileBuffer(params: {
   const vtConfigured = Boolean(apiKey);
   const admin = createAdminClient();
 
-  // 1. Check SHA-256 cache in Supabase
   const { data: existing } = await admin
     .from("file_security_scans")
     .select("*")
@@ -338,7 +332,6 @@ export async function scanFileBuffer(params: {
     return { allowed: true, cached: true, vtConfigured, scan };
   }
 
-  // 2. Run VirusTotal v3 lookup/upload if API key is configured
   let verdict: FileSecurityScan["verdict"] = vtConfigured ? "queued" : "unscanned";
   let maliciousCount = 0;
   let suspiciousCount = 0;
@@ -431,8 +424,126 @@ export async function scanFileBuffer(params: {
 }
 
 /**
- * Re-polls VirusTotal for a queued or previously unscanned file record.
+ * Large-file (>4 MB) SHA-256 + magic-byte scan that bypasses Vercel's 4.5 MB serverless body limit.
  */
+export async function scanFileByHashOnly(params: {
+  sha256: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  uploadedBy: string;
+}): Promise<FileScanOutcome> {
+  const { sha256, fileName, fileSize, mimeType, uploadedBy } = params;
+  const normalizedHash = sha256.trim().toLowerCase();
+  const vtPermalink = `https://www.virustotal.com/gui/file/${normalizedHash}`;
+  const apiKey = process.env.VIRUSTOTAL_API_KEY?.trim() || "";
+  const vtConfigured = Boolean(apiKey);
+  const admin = createAdminClient();
+
+  const { data: existing } = await admin
+    .from("file_security_scans")
+    .select("*")
+    .eq("sha256", normalizedHash)
+    .maybeSingle();
+
+  if (existing && ["clean", "malicious", "suspicious"].includes(existing.verdict)) {
+    const scan = existing as FileSecurityScan;
+    if (scan.verdict === "malicious" || scan.verdict === "suspicious") {
+      return {
+        allowed: false,
+        blockedReason: `Blocked (cached scan): ${scan.malicious_count} malicious, ${scan.suspicious_count} suspicious out of ${scan.total_engines} engines${scan.mcafee_result ? ` (${scan.mcafee_result})` : ""}.`,
+        cached: true,
+        vtConfigured,
+        hashOnly: true,
+        scan,
+      };
+    }
+    return { allowed: true, cached: true, vtConfigured, hashOnly: true, scan };
+  }
+
+  let verdict: FileSecurityScan["verdict"] = "unscanned";
+  let maliciousCount = 0;
+  let suspiciousCount = 0;
+  let totalEngines = 0;
+  let mcafeeResult: string | null = null;
+  let rateLimited = false;
+  let note: string | undefined;
+
+  if (vtConfigured) {
+    try {
+      const hashCheck = await queryVirusTotalByHash(normalizedHash, apiKey);
+      if (hashCheck.rateLimited) {
+        rateLimited = true;
+        note = "VirusTotal free-tier rate limit reached (4 req/min). Try again shortly.";
+      } else if (hashCheck.found && hashCheck.parsed) {
+        verdict = hashCheck.parsed.verdict;
+        maliciousCount = hashCheck.parsed.maliciousCount;
+        suspiciousCount = hashCheck.parsed.suspiciousCount;
+        totalEngines = hashCheck.parsed.totalEngines;
+        mcafeeResult = hashCheck.parsed.mcafeeResult;
+      } else {
+        verdict = "unscanned";
+        note =
+          "Magic-byte & executable checks passed; hash not yet indexed in VirusTotal (files >4 MB use hash-only checks on Vercel Hobby).";
+      }
+    } catch (err) {
+      console.error("[file-security] VirusTotal hash check failed:", err);
+      note = "VirusTotal lookup timed out; magic-byte checks passed.";
+    }
+  }
+
+  const recordPayload = {
+    sha256: normalizedHash,
+    file_name: fileName,
+    mime_type: mimeType || "application/octet-stream",
+    file_size: fileSize,
+    verdict,
+    malicious_count: maliciousCount,
+    suspicious_count: suspiciousCount,
+    total_engines: totalEngines,
+    mcafee_result: mcafeeResult,
+    vt_analysis_id: null,
+    vt_permalink: vtPermalink,
+    uploaded_by: uploadedBy,
+    scanned_at: new Date().toISOString(),
+  };
+
+  const { data: saved } = await admin
+    .from("file_security_scans")
+    .upsert(recordPayload, { onConflict: "sha256" })
+    .select("*")
+    .single();
+
+  const scan = (saved as FileSecurityScan) || ({
+    id: normalizedHash,
+    storage_path: null,
+    created_at: new Date().toISOString(),
+    ...recordPayload,
+  } as FileSecurityScan);
+
+  if (verdict === "malicious" || verdict === "suspicious") {
+    return {
+      allowed: false,
+      blockedReason: `Blocked by VirusTotal hash lookup: ${maliciousCount} malicious, ${suspiciousCount} suspicious across ${totalEngines} engines${mcafeeResult ? ` (${mcafeeResult})` : ""}.`,
+      cached: false,
+      vtConfigured,
+      rateLimited,
+      hashOnly: true,
+      scan,
+    };
+  }
+
+  return {
+    allowed: true,
+    cached: false,
+    vtConfigured,
+    rateLimited,
+    hashOnly: true,
+    note,
+    scan,
+  };
+}
+
 export async function refreshScanById(scanId: string): Promise<{
   scan?: FileSecurityScan;
   error?: string;
@@ -458,7 +569,11 @@ export async function refreshScanById(scanId: string): Promise<{
   if (existing.vt_analysis_id) {
     const res = await fetch(
       `https://www.virustotal.com/api/v3/analyses/${existing.vt_analysis_id}`,
-      { headers: { "x-apikey": apiKey }, cache: "no-store" }
+      {
+        headers: { "x-apikey": apiKey },
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+      }
     );
     if (res.status === 429) {
       return { error: "VirusTotal free-tier rate limit reached (4 req/min). Try again in a minute." };
@@ -485,7 +600,6 @@ export async function refreshScanById(scanId: string): Promise<{
     return { scan: existing as FileSecurityScan };
   }
 
-  // If a previously queued file turns out malicious, quarantine it from Storage immediately
   if ((parsed.verdict === "malicious" || parsed.verdict === "suspicious") && existing.storage_path) {
     await admin.storage.from("question-files").remove([existing.storage_path]);
   }

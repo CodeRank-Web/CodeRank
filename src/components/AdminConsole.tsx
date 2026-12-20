@@ -265,57 +265,130 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     refreshAll();
   }
 
+  async function parseResponseSafely(res: Response) {
+    const raw = await res.text();
+    try {
+      return JSON.parse(raw);
+    } catch {
+      if (res.status === 413) {
+        return { error: "File exceeds Vercel's 4.5 MB direct upload limit." };
+      }
+      if (res.status === 504) {
+        return { error: "Server timed out while scanning. Click Re-check in the log below." };
+      }
+      return { error: raw.slice(0, 180) || `Request failed (HTTP ${res.status})` };
+    }
+  }
+
+  async function computeClientHashAndHeader(file: File) {
+    const buf = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", buf);
+    const sha256 = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    const headerBytes = new Uint8Array(buf.slice(0, 64));
+    const headerHex = Array.from(headerBytes)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    return { sha256, headerHex };
+  }
+
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploadStatus(`Scanning ${file.name} (magic bytes + VirusTotal/McAfee)...`);
-    const targetProgramId = activeProgramId || programs[0]?.id || "";
-    const fd = new FormData();
-    fd.append("file", file);
-    if (targetProgramId) fd.append("program_id", targetProgramId);
-    const res = await fetch("/api/admin/questions/upload", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) {
-      setUploadStatus(`Blocked: ${data.error}`);
+    try {
+      if (file.size > 4 * 1024 * 1024) {
+        const msg = `File is ${(file.size / (1024 * 1024)).toFixed(1)} MB. Direct uploads on Vercel Hobby are limited to 4 MB.`;
+        setUploadStatus(`Error: ${msg}`);
+        return notify(msg, true);
+      }
+      setUploadStatus(`Scanning ${file.name} (magic bytes + VirusTotal/McAfee)...`);
+      const targetProgramId = activeProgramId || programs[0]?.id || "";
+      const fd = new FormData();
+      fd.append("file", file);
+      if (targetProgramId) fd.append("program_id", targetProgramId);
+      const res = await fetch("/api/admin/questions/upload", { method: "POST", body: fd });
+      const data = await parseResponseSafely(res);
+      if (!res.ok) {
+        setUploadStatus(`Blocked: ${data.error || "Upload blocked"}`);
+        refreshAll();
+        return notify(data.error || "Upload blocked", true);
+      }
+      const sec = data.security;
+      const secLabel = sec
+        ? ` · Security: ${String(sec.verdict).toUpperCase()}${
+            sec.totalEngines ? ` (${sec.maliciousCount}/${sec.totalEngines} engines)` : ""
+          }${sec.cached ? " [cached]" : ""}${sec.mcafeeResult ? ` · ${sec.mcafeeResult}` : ""}`
+        : "";
+      const extra = data.importedCount > 0 ? ` · Imported ${data.importedCount} CSV questions` : "";
+      setUploadStatus(`Stored: ${data.storagePath}${extra}${secLabel}`);
+      notify(`Verified & uploaded ${file.name}${extra}`);
       refreshAll();
-      return notify(data.error || "Upload blocked", true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Upload failed";
+      setUploadStatus(`Error: ${msg}`);
+      notify(msg, true);
+    } finally {
+      e.target.value = "";
     }
-    const sec = data.security;
-    const secLabel = sec
-      ? ` · Security: ${String(sec.verdict).toUpperCase()}${
-          sec.totalEngines ? ` (${sec.maliciousCount}/${sec.totalEngines} engines)` : ""
-        }${sec.cached ? " [cached]" : ""}${sec.mcafeeResult ? ` · ${sec.mcafeeResult}` : ""}`
-      : "";
-    const extra = data.importedCount > 0 ? ` · Imported ${data.importedCount} CSV questions` : "";
-    setUploadStatus(`Stored: ${data.storagePath}${extra}${secLabel}`);
-    notify(`Verified & uploaded ${file.name}${extra}`);
-    refreshAll();
   }
 
   async function handleStandaloneScan(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setStandaloneScanStatus(`Scanning ${file.name} via VirusTotal (70+ engines incl. McAfee)...`);
-    const fd = new FormData();
-    fd.append("file", file);
-    const res = await fetch("/api/admin/security/scans", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) {
-      const msg = data.blockedReason || data.error || "Threat detected";
-      setStandaloneScanStatus(`BLOCKED: ${msg}`);
-      notify(msg, true);
+    try {
+      let res: Response;
+      if (file.size > 4 * 1024 * 1024) {
+        const mb = (file.size / (1024 * 1024)).toFixed(1);
+        setStandaloneScanStatus(
+          `Hashing ${file.name} (${mb} MB) locally & checking VirusTotal/McAfee...`
+        );
+        const { sha256, headerHex } = await computeClientHashAndHeader(file);
+        res = await fetch("/api/admin/security/scans", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: "hash",
+            sha256,
+            headerHex,
+            fileName: file.name,
+            fileSize: file.size,
+            mimeType: file.type || "application/octet-stream",
+          }),
+        });
+      } else {
+        setStandaloneScanStatus(`Scanning ${file.name} via VirusTotal (70+ engines incl. McAfee)...`);
+        const fd = new FormData();
+        fd.append("file", file);
+        res = await fetch("/api/admin/security/scans", { method: "POST", body: fd });
+      }
+
+      const data = await parseResponseSafely(res);
+      if (!res.ok) {
+        const msg = data.blockedReason || data.error || "Threat detected";
+        setStandaloneScanStatus(`BLOCKED: ${msg}`);
+        notify(msg, true);
+        refreshAll();
+        return;
+      }
+      const s = data.scan as FileSecurityScan | undefined;
+      const summary = s
+        ? `${s.file_name}: ${s.verdict.toUpperCase()}${
+            s.total_engines > 0 ? ` (${s.malicious_count}/${s.total_engines} engines)` : ""
+          }${s.mcafee_result ? ` · ${s.mcafee_result}` : ""}${
+            data.cached ? " · SHA-256 cache hit" : ""
+          }${data.note ? ` · ${data.note}` : ""}`
+        : "Scan completed.";
+      setStandaloneScanStatus(summary);
+      notify(summary);
       refreshAll();
-      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Scan request failed";
+      setStandaloneScanStatus(`Error: ${msg}`);
+      notify(msg, true);
+    } finally {
+      e.target.value = "";
     }
-    const s = data.scan as FileSecurityScan | undefined;
-    const summary = s
-      ? `${s.file_name}: ${s.verdict.toUpperCase()} (${s.malicious_count}/${s.total_engines} engines${
-          s.mcafee_result ? ` · ${s.mcafee_result}` : ""
-        }${data.cached ? " · SHA-256 cache hit" : ""})`
-      : "Scan completed.";
-    setStandaloneScanStatus(summary);
-    notify(summary);
-    refreshAll();
   }
 
   async function handleRefreshScan(scanId: string) {

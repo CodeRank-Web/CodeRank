@@ -3,6 +3,9 @@ import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { scanFileBuffer, validateFilePreUpload } from "@/lib/file-security";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
 function parseCsvLine(line: string): string[] {
   const cols: string[] = [];
   let cur = "";
