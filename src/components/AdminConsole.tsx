@@ -7,6 +7,7 @@ import LiveRoomPanel from "@/components/LiveRoomPanel";
 import BanManagementPanel from "@/components/BanManagementPanel";
 import AdminTaskManagerPanel from "@/components/AdminTaskManagerPanel";
 import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
+import ProgramChatPanel from "@/components/ProgramChatPanel";
 import type {
   Program,
   Profile,
@@ -27,6 +28,7 @@ type AdminTab =
   | "submissions"
   | "leaderboard"
   | "tasks"
+  | "chat"
   | "live"
   | "bans"
   | "security"
@@ -589,6 +591,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     { id: "submissions", label: "Submissions", ico: "▣" },
     { id: "tasks", label: "Task manager", ico: "📋" },
     { id: "leaderboard", label: "Leaderboard", ico: "♛" },
+    { id: "chat", label: "Program chat", ico: "💬" },
     { id: "live", label: "Live room", ico: "🎙" },
     { id: "bans", label: "Bans & moderation", ico: "⛔" },
     { id: "security", label: "File security", ico: "🛡" },
@@ -606,7 +609,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
         <div className="nav">
           <div className="nav-label">Workspace</div>
-          {navItems.slice(0, 9).map((item) => (
+          {navItems.slice(0, 10).map((item) => (
             <button
               key={item.id}
               className={tab === item.id ? "active" : ""}
@@ -1470,6 +1473,27 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
             </section>
           )}
 
+          {/* PROGRAM LIVE CHAT ROOM */}
+          {tab === "chat" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">PROGRAM DISCUSSION</div>
+                  <h1>Program Chat</h1>
+                  <p className="sub">
+                    Real-time discussion room isolated per program. Switch programs anytime to chat or moderate.
+                  </p>
+                </div>
+                <span className="pill">● Live Chat</span>
+              </div>
+              <ProgramChatPanel
+                isAdmin={true}
+                programs={programs}
+                defaultProgramId={activeProgramId}
+                defaultProgramName={activeProgram?.name ?? ""}
+              />
+            </section>
+          )}
           {/* LIVE ROOM (MODULE 2: LIVEKIT VOICE, HD VIDEO & 1080P SCREEN SHARE) */}
           {tab === "live" && (
             <section>

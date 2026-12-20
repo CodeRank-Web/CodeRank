@@ -7,6 +7,7 @@ import LiveRoomPanel from "@/components/LiveRoomPanel";
 import CandidateTasksPanel from "@/components/CandidateTasksPanel";
 import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
 import CandidateQuestionBankPanel from "@/components/CandidateQuestionBankPanel";
+import ProgramChatPanel from "@/components/ProgramChatPanel";
 import type { Profile, CandidateWindow } from "@/lib/types";
 
 function initials(name: string) {
@@ -19,7 +20,7 @@ function initials(name: string) {
 }
 
 export default function CandidatePortal({ profile }: { profile: Profile }) {
-  const [tab, setTab] = useState<"assessments" | "tasks" | "questions" | "leaderboard" | "live">("tasks");
+  const [tab, setTab] = useState<"assessments" | "tasks" | "questions" | "leaderboard" | "chat" | "live">("tasks");
   const [windows, setWindows] = useState<CandidateWindow[]>([]);
   const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
   const [serverNow, setServerNow] = useState<number>(Date.now());
@@ -80,6 +81,12 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
             <span className="ico">♛</span> Leaderboard
           </button>
           <button
+            className={tab === "chat" ? "active" : ""}
+            onClick={() => setTab("chat")}
+          >
+            <span className="ico">💬</span> Program chat
+          </button>
+          <button
             className={tab === "live" ? "active" : ""}
             onClick={() => setTab("live")}
           >
@@ -128,6 +135,8 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
                 ? "Question Bank"
                 : tab === "leaderboard"
                 ? "Leaderboard"
+                : tab === "chat"
+                ? "Program Chat"
                 : "Live Room"}
             </strong>
           </div>
@@ -146,6 +155,9 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
           </button>
           <button className={tab === "leaderboard" ? "active" : ""} onClick={() => setTab("leaderboard")}>
             Leaderboard
+          </button>
+          <button className={tab === "chat" ? "active" : ""} onClick={() => setTab("chat")}>
+            Program chat
           </button>
           <button className={tab === "live" ? "active" : ""} onClick={() => setTab("live")}>
             Live room
@@ -327,6 +339,25 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
                 <span className="pill">● Read-only</span>
               </div>
               <CandidateQuestionBankPanel />
+            </section>
+          )}
+          {tab === "chat" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">PROGRAM DISCUSSION</div>
+                  <h1>Program Chat</h1>
+                  <p className="sub">
+                    Chat live with everyone in your program about tasks, questions, or anything else.
+                  </p>
+                </div>
+                <span className="pill">● Live Chat</span>
+              </div>
+              <ProgramChatPanel
+                isAdmin={profile.role === "admin" || profile.role === "superadmin"}
+                defaultProgramId={profile.program_id ?? ""}
+                defaultProgramName={profile.programs?.name ?? ""}
+              />
             </section>
           )}
           {tab === "live" && (
