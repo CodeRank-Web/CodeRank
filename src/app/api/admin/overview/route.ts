@@ -42,7 +42,7 @@ export async function GET() {
 
   return NextResponse.json({
     stats: {
-      totalCandidates: allProfiles.length,
+      totalCandidates: allProfiles.filter((p) => p.status === "approved").length,
       pendingApprovals: pendingCount,
       activeAssessments,
       totalSubmissions: submissionsCount ?? 0,
