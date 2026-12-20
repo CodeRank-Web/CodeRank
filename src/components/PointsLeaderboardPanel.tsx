@@ -8,6 +8,9 @@ interface LeaderboardEntry {
   fullName: string;
   email: string;
   programName: string;
+  taskPoints: number;
+  questionPoints: number;
+  solvedQuestions: number;
   totalPoints: number;
   completedCount: number;
   assignedCount: number;
@@ -65,7 +68,7 @@ export default function PointsLeaderboardPanel({
         <div>
           <h3 style={{ margin: 0 }}>Points Leaderboard</h3>
           <small className="muted">
-            Ranked by total task points earned (-1 pt per 15 mins late delay).
+            Combined Task points (-1 pt / 15m late) + Question Bank points (Easy 5 · Medium 10 · Hard 15).
           </small>
         </div>
         <button className="btn secondary small" onClick={loadLeaderboard} disabled={loading}>
@@ -89,9 +92,10 @@ export default function PointsLeaderboardPanel({
                 <th style={{ padding: "10px 8px", width: 64 }}>Rank</th>
                 <th style={{ padding: "10px 8px" }}>Candidate</th>
                 {isAdmin && <th style={{ padding: "10px 8px" }}>Program</th>}
-                <th style={{ padding: "10px 8px" }}>Tasks Done</th>
+                <th style={{ padding: "10px 8px" }}>Tasks</th>
+                <th style={{ padding: "10px 8px" }}>Question Bank</th>
                 <th style={{ padding: "10px 8px" }}>Late Penalty</th>
-                <th style={{ padding: "10px 8px", textAlign: "right" }}>Points</th>
+                <th style={{ padding: "10px 8px", textAlign: "right" }}>Total Points</th>
               </tr>
             </thead>
             <tbody>
@@ -116,7 +120,14 @@ export default function PointsLeaderboardPanel({
                     </td>
                   )}
                   <td style={{ padding: "10px 8px" }}>
-                    {row.completedCount} / {row.assignedCount}
+                    {row.taskPoints} pts{" "}
+                    <small className="muted">
+                      ({row.completedCount}/{row.assignedCount})
+                    </small>
+                  </td>
+                  <td style={{ padding: "10px 8px" }}>
+                    {row.questionPoints} pts{" "}
+                    <small className="muted">({row.solvedQuestions} solved)</small>
                   </td>
                   <td style={{ padding: "10px 8px", color: row.totalPenalty > 0 ? "#fda4af" : "inherit" }}>
                     {row.totalPenalty > 0 ? `-${row.totalPenalty} pts` : "0"}

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
+import { getQuestionDifficultyPoints } from "@/lib/questionPoints";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
@@ -18,6 +19,18 @@ interface AssignmentPointsRow {
   status: string;
   awarded_points: number;
   penalty_points: number;
+}
+
+interface QuestionSolutionRow {
+  candidate_id: string;
+  question_id: string;
+  solved: boolean;
+  awarded_points?: number | null;
+}
+
+interface QuestionMetaRow {
+  id: string;
+  difficulty?: string | null;
 }
 
 export async function GET(request: Request) {
@@ -49,12 +62,22 @@ export async function GET(request: Request) {
     assignmentsQuery = assignmentsQuery.eq("program_id", targetProgramId);
   }
 
-  const [{ data: profiles, error: pErr }, { data: assignments, error: aErr }, { data: programs }] =
-    await Promise.all([
-      profilesQuery,
-      assignmentsQuery,
-      admin.from("programs").select("id, name"),
-    ]);
+  const [
+    { data: profiles, error: pErr },
+    { data: assignments, error: aErr },
+    { data: programs },
+    { data: solutions },
+    { data: questions },
+  ] = await Promise.all([
+    profilesQuery,
+    assignmentsQuery,
+    admin.from("programs").select("id, name"),
+    admin
+      .from("question_solutions")
+      .select("candidate_id, question_id, solved, awarded_points")
+      .eq("solved", true),
+    admin.from("questions").select("id, difficulty"),
+  ]);
 
   if (pErr) {
     return NextResponse.json({ error: pErr.message }, { status: 500 });
@@ -69,14 +92,31 @@ export async function GET(request: Request) {
   const programMap = new Map(
     ((programs ?? []) as Array<{ id: string; name: string }>).map((p) => [p.id, p.name])
   );
+  const questionDifficultyMap = new Map(
+    ((questions ?? []) as QuestionMetaRow[]).map((q) => [q.id, q.difficulty ?? "medium"])
+  );
 
   const stats = new Map<
     string,
-    { totalPoints: number; completedCount: number; assignedCount: number; totalPenalty: number }
+    {
+      taskPoints: number;
+      questionPoints: number;
+      solvedQuestions: number;
+      completedCount: number;
+      assignedCount: number;
+      totalPenalty: number;
+    }
   >();
 
   for (const p of (profiles ?? []) as CandidateProfile[]) {
-    stats.set(p.id, { totalPoints: 0, completedCount: 0, assignedCount: 0, totalPenalty: 0 });
+    stats.set(p.id, {
+      taskPoints: 0,
+      questionPoints: 0,
+      solvedQuestions: 0,
+      completedCount: 0,
+      assignedCount: 0,
+      totalPenalty: 0,
+    });
   }
 
   for (const row of (assignments ?? []) as AssignmentPointsRow[]) {
@@ -85,25 +125,40 @@ export async function GET(request: Request) {
     entry.assignedCount += 1;
     if (row.status === "completed") {
       entry.completedCount += 1;
-      entry.totalPoints += row.awarded_points || 0;
+      entry.taskPoints += row.awarded_points || 0;
       entry.totalPenalty += row.penalty_points || 0;
     }
+  }
+
+  for (const sol of (solutions ?? []) as QuestionSolutionRow[]) {
+    const entry = stats.get(sol.candidate_id);
+    if (!entry || !sol.solved) continue;
+    const fallbackPts = getQuestionDifficultyPoints(questionDifficultyMap.get(sol.question_id));
+    const pts = Number(sol.awarded_points ?? 0) > 0 ? Number(sol.awarded_points) : fallbackPts;
+    entry.solvedQuestions += 1;
+    entry.questionPoints += pts;
   }
 
   const ranked = ((profiles ?? []) as CandidateProfile[])
     .map((p) => {
       const s = stats.get(p.id) ?? {
-        totalPoints: 0,
+        taskPoints: 0,
+        questionPoints: 0,
+        solvedQuestions: 0,
         completedCount: 0,
         assignedCount: 0,
         totalPenalty: 0,
       };
+      const totalPoints = s.taskPoints + s.questionPoints;
       return {
         candidateId: p.id,
         fullName: p.full_name || p.email || "Candidate",
         email: p.email || "",
         programName: p.program_id ? programMap.get(p.program_id) || "—" : "Unassigned",
-        totalPoints: s.totalPoints,
+        taskPoints: s.taskPoints,
+        questionPoints: s.questionPoints,
+        solvedQuestions: s.solvedQuestions,
+        totalPoints,
         completedCount: s.completedCount,
         assignedCount: s.assignedCount,
         totalPenalty: s.totalPenalty,
@@ -111,7 +166,9 @@ export async function GET(request: Request) {
     })
     .sort((a, b) => {
       if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
-      if (b.completedCount !== a.completedCount) return b.completedCount - a.completedCount;
+      if (b.completedCount + b.solvedQuestions !== a.completedCount + a.solvedQuestions) {
+        return b.completedCount + b.solvedQuestions - (a.completedCount + a.solvedQuestions);
+      }
       if (a.totalPenalty !== b.totalPenalty) return a.totalPenalty - b.totalPenalty;
       return a.fullName.localeCompare(b.fullName);
     })

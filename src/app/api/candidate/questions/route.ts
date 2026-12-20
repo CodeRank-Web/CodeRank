@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
+import { getQuestionDifficultyPoints } from "@/lib/questionPoints";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
@@ -57,7 +58,6 @@ export async function GET() {
     );
   }
 
-  // Filter to candidate's assigned program (or global questions with null program_id)
   const scopedRows = ((rawQuestions ?? []) as Array<Record<string, unknown>>).filter((q) => {
     if (isAdmin) return true;
     const qProg = q.program_id ? String(q.program_id) : null;
@@ -65,15 +65,21 @@ export async function GET() {
     return programId !== null && qProg === programId;
   });
 
-  // Load candidate's saved solutions (best-effort if table exists)
   const solutionMap = new Map<
     string,
-    { solved: boolean; language: string; code: string; passed_tests: number; total_tests: number }
+    {
+      solved: boolean;
+      language: string;
+      code: string;
+      passed_tests: number;
+      total_tests: number;
+      awarded_points: number;
+    }
   >();
 
   const { data: solutions } = await admin
     .from("question_solutions")
-    .select("question_id, solved, language, code, passed_tests, total_tests")
+    .select("question_id, solved, language, code, passed_tests, total_tests, awarded_points")
     .eq("candidate_id", auth.profile.id);
 
   if (Array.isArray(solutions)) {
@@ -84,13 +90,21 @@ export async function GET() {
       code: string;
       passed_tests: number;
       total_tests: number;
+      awarded_points?: number;
     }>) {
-      solutionMap.set(s.question_id, s);
+      solutionMap.set(s.question_id, {
+        ...s,
+        awarded_points: Number(s.awarded_points ?? 0) || 0,
+      });
     }
   }
 
+  let totalQuestionPoints = 0;
+
   const questions = scopedRows.map((q) => {
     const id = String(q.id);
+    const difficulty = String(q.difficulty ?? q.level ?? "Medium");
+    const points = getQuestionDifficultyPoints(difficulty);
     const allCases = parseTestCases(q.test_cases ?? q.testCases ?? q.tests);
     const visibleCases = allCases.filter((c) => !c.isHidden);
     const sampleInput = String(q.sample_input ?? q.sampleInput ?? "");
@@ -101,6 +115,9 @@ export async function GET() {
     }
 
     const saved = solutionMap.get(id);
+    const solved = Boolean(saved?.solved);
+    const awardedPoints = solved ? Math.max(saved?.awarded_points ?? 0, points) : 0;
+    totalQuestionPoints += awardedPoints;
 
     return {
       id,
@@ -108,19 +125,20 @@ export async function GET() {
       description: String(
         q.description ?? q.prompt ?? q.statement ?? q.body ?? "No description provided."
       ),
-      difficulty: String(q.difficulty ?? q.level ?? "Medium"),
+      difficulty,
       language: String(q.language ?? q.default_language ?? "javascript"),
-      points: Number(q.points ?? q.max_score ?? q.score ?? 10) || 10,
+      points,
+      awardedPoints,
       starterCode: String(q.starter_code ?? q.starterCode ?? q.template_code ?? ""),
       constraints: String(q.constraints ?? ""),
       sampleCases: visibleCases,
       totalTestCases: allCases.length || visibleCases.length,
-      solved: Boolean(saved?.solved),
+      solved,
       savedCode: saved?.code ?? "",
       savedLanguage: saved?.language ?? "",
       passedTests: saved?.passed_tests ?? 0,
     };
   });
 
-  return NextResponse.json({ questions });
+  return NextResponse.json({ questions, totalQuestionPoints });
 }

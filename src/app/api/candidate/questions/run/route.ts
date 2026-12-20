@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import vm from "node:vm";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
+import { getQuestionDifficultyPoints } from "@/lib/questionPoints";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
@@ -198,6 +199,8 @@ export async function POST(request: Request) {
     );
   }
 
+  const difficultyPoints = getQuestionDifficultyPoints(qObj.difficulty ?? qObj.level);
+
   // Custom input quick run
   if (mode === "run" && typeof body.customInput === "string" && body.customInput.length > 0) {
     const exec = await executeCode(language, code, body.customInput);
@@ -208,6 +211,8 @@ export async function POST(request: Request) {
       passedTests: 0,
       totalTests: 0,
       solved: false,
+      awardedPoints: 0,
+      newlyEarnedPoints: 0,
       results: [],
     });
   }
@@ -220,10 +225,23 @@ export async function POST(request: Request) {
     allCases.push({ input: sampleInput, expectedOutput: sampleOutput, isHidden: false });
   }
 
-  // If no test cases are defined on the question, execute once with empty stdin
+  // Load existing solution so we never revoke already-earned points
+  const { data: existing } = await admin
+    .from("question_solutions")
+    .select("solved, awarded_points")
+    .eq("question_id", questionId)
+    .eq("candidate_id", auth.profile.id)
+    .maybeSingle();
+
+  const previouslySolved = Boolean(existing?.solved);
+  const previousPoints = Number(existing?.awarded_points ?? 0) || 0;
+
   if (allCases.length === 0) {
     const exec = await executeCode(language, code, "");
-    const solved = mode === "submit" && !exec.stderr;
+    const solvedNow = mode === "submit" && !exec.stderr;
+    const finalSolved = previouslySolved || solvedNow;
+    const finalPoints = finalSolved ? Math.max(previousPoints, difficultyPoints) : 0;
+    const newlyEarnedPoints = solvedNow && !previouslySolved ? difficultyPoints : 0;
 
     if (mode === "submit") {
       await admin.from("question_solutions").upsert(
@@ -232,9 +250,10 @@ export async function POST(request: Request) {
           candidate_id: auth.profile.id,
           language,
           code,
-          passed_tests: solved ? 1 : 0,
+          passed_tests: solvedNow ? 1 : 0,
           total_tests: 1,
-          solved,
+          solved: finalSolved,
+          awarded_points: finalPoints,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "question_id,candidate_id" }
@@ -245,9 +264,11 @@ export async function POST(request: Request) {
       mode,
       stdout: exec.stdout,
       stderr: exec.stderr,
-      passedTests: solved ? 1 : 0,
+      passedTests: solvedNow ? 1 : 0,
       totalTests: 0,
-      solved,
+      solved: solvedNow,
+      awardedPoints: finalPoints,
+      newlyEarnedPoints,
       results: [],
     });
   }
@@ -285,7 +306,10 @@ export async function POST(request: Request) {
     });
   }
 
-  const solved = mode === "submit" && passedCount === effectiveCases.length;
+  const solvedNow = mode === "submit" && passedCount === effectiveCases.length;
+  const finalSolved = previouslySolved || solvedNow;
+  const finalPoints = finalSolved ? Math.max(previousPoints, difficultyPoints) : 0;
+  const newlyEarnedPoints = solvedNow && !previouslySolved ? difficultyPoints : 0;
 
   if (mode === "submit") {
     await admin.from("question_solutions").upsert(
@@ -296,7 +320,8 @@ export async function POST(request: Request) {
         code,
         passed_tests: passedCount,
         total_tests: effectiveCases.length,
-        solved,
+        solved: finalSolved,
+        awarded_points: finalPoints,
         updated_at: new Date().toISOString(),
       },
       { onConflict: "question_id,candidate_id" }
@@ -307,7 +332,9 @@ export async function POST(request: Request) {
     mode,
     passedTests: passedCount,
     totalTests: effectiveCases.length,
-    solved,
+    solved: solvedNow,
+    awardedPoints: finalPoints,
+    newlyEarnedPoints,
     results,
   });
 }

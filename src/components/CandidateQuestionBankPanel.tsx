@@ -14,6 +14,7 @@ interface BankQuestion {
   difficulty: string;
   language: string;
   points: number;
+  awardedPoints: number;
   starterCode: string;
   constraints: string;
   sampleCases: SampleCase[];
@@ -44,6 +45,7 @@ const DEFAULT_TEMPLATES: Record<string, string> = {
 
 export default function CandidateQuestionBankPanel() {
   const [questions, setQuestions] = useState<BankQuestion[]>([]);
+  const [totalQuestionPoints, setTotalQuestionPoints] = useState(0);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -73,6 +75,7 @@ export default function CandidateQuestionBankPanel() {
       }
       const list: BankQuestion[] = data.questions || [];
       setQuestions(list);
+      setTotalQuestionPoints(Number(data.totalQuestionPoints ?? 0) || 0);
       if (list.length > 0 && !selectedId) {
         const first = list[0];
         setSelectedId(first.id);
@@ -147,16 +150,26 @@ export default function CandidateQuestionBankPanel() {
         return;
       }
 
-      if (data.mode === "custom" || (data.totalTests === 0 && (data.stdout !== undefined || data.stderr !== undefined))) {
+      const earnedText =
+        data.newlyEarnedPoints > 0
+          ? ` (+${data.newlyEarnedPoints} pts added to your leaderboard score!)`
+          : data.solved
+          ? ` (Already earned ${data.awardedPoints} pts)`
+          : "";
+
+      if (
+        data.mode === "custom" ||
+        (data.totalTests === 0 && (data.stdout !== undefined || data.stderr !== undefined))
+      ) {
         setCustomOutput({ stdout: data.stdout || "", stderr: data.stderr || "" });
         if (data.solved) {
-          setRunSummary("Solution saved and marked as solved!");
+          setRunSummary(`Solution saved and marked as solved!${earnedText}`);
           await loadQuestions();
         }
       } else {
         setTestResults(data.results || []);
         const summary = `${data.passedTests} / ${data.totalTests} test cases passed${
-          data.solved ? " — Solved!" : ""
+          data.solved ? ` — Solved!${earnedText}` : ""
         }`;
         setRunSummary(summary);
         if (mode === "submit") {
@@ -245,15 +258,26 @@ export default function CandidateQuestionBankPanel() {
             }}
           >
             <option value="all">All difficulties</option>
-            <option value="easy">Easy</option>
-            <option value="medium">Medium</option>
-            <option value="hard">Hard</option>
+            <option value="easy">Easy (5 pts)</option>
+            <option value="medium">Medium (10 pts)</option>
+            <option value="hard">Hard (15 pts)</option>
           </select>
         </div>
 
-        <div className="actions" style={{ gap: 10, alignItems: "center" }}>
+        <div className="actions" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span className="pill">
             Solved: {solvedCount} / {questions.length}
+          </span>
+          <span
+            className="pill"
+            style={{
+              background: "rgba(34, 197, 94, 0.14)",
+              color: "#86efac",
+              borderColor: "rgba(34, 197, 94, 0.35)",
+              fontWeight: 700,
+            }}
+          >
+            Earned: {totalQuestionPoints} pts
           </span>
           <button className="btn secondary small" onClick={loadQuestions} disabled={loading}>
             {loading ? "Refreshing..." : "Refresh"}
@@ -322,7 +346,7 @@ export default function CandidateQuestionBankPanel() {
                       <strong style={{ fontSize: 13 }}>{q.title}</strong>
                       {q.solved && (
                         <span style={{ color: "#4ade80", fontSize: 12, fontWeight: 700 }}>
-                          ✓ Solved
+                          ✓ +{q.awardedPoints}
                         </span>
                       )}
                     </div>
@@ -368,7 +392,7 @@ export default function CandidateQuestionBankPanel() {
                           borderColor: "rgba(34, 197, 94, 0.4)",
                         }}
                       >
-                        ✓ Solved
+                        ✓ Solved (+{selectedQuestion.awardedPoints} pts)
                       </span>
                     )}
                   </div>
