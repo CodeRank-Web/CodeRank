@@ -28,6 +28,9 @@ interface TaskAssignmentItem {
   livePenaltyPoints: number;
   livePotentialPoints: number;
   isOverdue: boolean;
+  submission_file_name: string | null;
+  submission_file_path: string | null;
+  submission_file_size: number | null;
 }
 
 interface ManagedTask {
@@ -40,6 +43,8 @@ interface ManagedTask {
   starts_at: string;
   due_at: string;
   assign_scope: "all" | "selected";
+  requires_zip: boolean;
+  expected_zip_name: string | null;
   created_at: string;
   assignments: TaskAssignmentItem[];
 }
@@ -76,6 +81,8 @@ export default function AdminTaskManagerPanel({
   );
   const [assignScope, setAssignScope] = useState<"all" | "selected">("all");
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([]);
+  const [requiresZip, setRequiresZip] = useState(false);
+  const [expectedZipName, setExpectedZipName] = useState("");
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -140,6 +147,8 @@ export default function AdminTaskManagerPanel({
           dueAt: new Date(dueAt).toISOString(),
           assignScope,
           candidateIds: assignScope === "selected" ? selectedCandidateIds : [],
+          requiresZip,
+          expectedZipName: requiresZip ? expectedZipName.trim() : "",
         }),
       });
       const data = await res.json();
@@ -151,6 +160,8 @@ export default function AdminTaskManagerPanel({
       setTitle("");
       setDescription("");
       setSelectedCandidateIds([]);
+      setRequiresZip(false);
+      setExpectedZipName("");
       await loadData();
     } catch {
       setErrorMsg("Network error while creating task.");
@@ -265,7 +276,7 @@ export default function AdminTaskManagerPanel({
       <div className="panel">
         <h3 style={{ marginTop: 0 }}>Create &amp; Allocate Task</h3>
         <p className="hint">
-          Assign tasks with descriptions, time slots, and points to all or specific candidates in a program. Late completions automatically lose <strong>1 point per 15 minutes</strong> of delay.
+          Assign tasks with descriptions, time slots, and points to all or specific candidates in a program. Late completions lose <strong>1 point per 15 minutes</strong> of delay.
         </p>
 
         <form onSubmit={handleCreateTask} className="form-grid" style={{ marginTop: 14 }}>
@@ -351,6 +362,46 @@ export default function AdminTaskManagerPanel({
               onChange={(e) => setDueAt(e.target.value)}
             />
           </div>
+
+          {/* .zip Submission Requirement */}
+          <div className="field full">
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                cursor: "pointer",
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "#080d18",
+                border: "1px solid var(--line)",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={requiresZip}
+                onChange={(e) => setRequiresZip(e.target.checked)}
+              />
+              <span>
+                <strong>Require .zip file upload to complete this task</strong>
+                <br />
+                <small className="muted">
+                  If unchecked, candidates can mark the task completed without uploading any file.
+                </small>
+              </span>
+            </label>
+          </div>
+
+          {requiresZip && (
+            <div className="field full">
+              <label>Required .zip filename (optional)</label>
+              <input
+                value={expectedZipName}
+                onChange={(e) => setExpectedZipName(e.target.value)}
+                placeholder="e.g. task1-submission.zip (leave blank to allow any .zip file)"
+              />
+            </div>
+          )}
 
           <div className="field full">
             <label>Assign To</label>
@@ -512,6 +563,18 @@ export default function AdminTaskManagerPanel({
                         <span className="pill">
                           {completedCount}/{task.assignments.length} completed
                         </span>
+                        {task.requires_zip && (
+                          <span
+                            className="pill"
+                            style={{
+                              background: "rgba(59, 130, 246, 0.16)",
+                              color: "#93c5fd",
+                              borderColor: "rgba(59, 130, 246, 0.4)",
+                            }}
+                          >
+                            📦 Requires {task.expected_zip_name || ".zip"}
+                          </span>
+                        )}
                       </div>
                       <p style={{ margin: "6px 0", fontSize: 13, color: "#cbd5e1", whiteSpace: "pre-wrap" }}>
                         {task.description}
@@ -556,6 +619,7 @@ export default function AdminTaskManagerPanel({
                           <tr style={{ textAlign: "left", borderBottom: "1px solid var(--line)" }}>
                             <th style={{ padding: "8px 6px" }}>Candidate</th>
                             <th style={{ padding: "8px 6px" }}>Status</th>
+                            <th style={{ padding: "8px 6px" }}>Submission</th>
                             <th style={{ padding: "8px 6px" }}>Penalty</th>
                             <th style={{ padding: "8px 6px" }}>Points</th>
                             <th style={{ padding: "8px 6px" }}>Action</th>
@@ -582,6 +646,21 @@ export default function AdminTaskManagerPanel({
                                     ? "In Progress"
                                     : "Scheduled"}
                                 </span>
+                              </td>
+                              <td style={{ padding: "8px 6px" }}>
+                                {a.submission_file_path ? (
+                                  <a
+                                    href={`/api/admin/tasks/download?assignmentId=${encodeURIComponent(a.id)}`}
+                                    className="btn secondary small"
+                                    style={{ textDecoration: "none", display: "inline-block" }}
+                                  >
+                                    ⬇ {a.submission_file_name || "submission.zip"}
+                                  </a>
+                                ) : (
+                                  <span className="muted">
+                                    {task.requires_zip ? "Pending .zip" : "No file required"}
+                                  </span>
+                                )}
                               </td>
                               <td style={{ padding: "8px 6px", color: a.livePenaltyPoints > 0 ? "#fda4af" : "inherit" }}>
                                 {a.livePenaltyPoints > 0 ? `-${a.livePenaltyPoints} pts` : "0"}

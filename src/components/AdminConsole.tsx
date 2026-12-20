@@ -586,7 +586,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     { id: "programs", label: "Programs", ico: "◈", badge: programs.length },
     { id: "candidates", label: "Candidates", ico: "♙", badge: pendingCandidates.length },
     { id: "questions", label: "Question bank", ico: "▤" },
-    { id: "assessments", label: "Assessments & windows", ico: "◷" },
     { id: "submissions", label: "Submissions", ico: "▣" },
     { id: "tasks", label: "Task manager", ico: "📋" },
     { id: "leaderboard", label: "Leaderboard", ico: "♛" },
@@ -607,7 +606,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
         <div className="nav">
           <div className="nav-label">Workspace</div>
-          {navItems.slice(0, 10).map((item) => (
+          {navItems.slice(0, 9).map((item) => (
             <button
               key={item.id}
               className={tab === item.id ? "active" : ""}

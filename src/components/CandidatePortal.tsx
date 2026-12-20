@@ -18,7 +18,7 @@ function initials(name: string) {
 }
 
 export default function CandidatePortal({ profile }: { profile: Profile }) {
-  const [tab, setTab] = useState<"assessments" | "tasks" | "leaderboard" | "live">("assessments");
+  const [tab, setTab] = useState<"assessments" | "tasks" | "leaderboard" | "live">("tasks");
   const [windows, setWindows] = useState<CandidateWindow[]>([]);
   const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
   const [serverNow, setServerNow] = useState<number>(Date.now());
@@ -60,12 +60,6 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
 
         <div className="nav">
           <div className="nav-label">Candidate Portal</div>
-          <button
-            className={tab === "assessments" ? "active" : ""}
-            onClick={() => setTab("assessments")}
-          >
-            <span className="ico">◷</span> My assessments
-          </button>
           <button
             className={tab === "tasks" ? "active" : ""}
             onClick={() => setTab("tasks")}
@@ -135,9 +129,6 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
         </header>
 
         <div className="mobile-nav">
-          <button className={tab === "assessments" ? "active" : ""} onClick={() => setTab("assessments")}>
-            My assessments
-          </button>
           <button className={tab === "tasks" ? "active" : ""} onClick={() => setTab("tasks")}>
             My tasks
           </button>

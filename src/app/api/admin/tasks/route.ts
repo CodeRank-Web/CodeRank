@@ -28,6 +28,8 @@ interface TaskRow {
   starts_at: string;
   due_at: string;
   assign_scope: "all" | "selected";
+  requires_zip: boolean;
+  expected_zip_name: string | null;
   created_by: string | null;
   created_at: string;
 }
@@ -44,6 +46,10 @@ interface AssignmentRow {
   delay_minutes: number;
   penalty_points: number;
   awarded_points: number;
+  submission_file_name: string | null;
+  submission_file_path: string | null;
+  submission_file_size: number | null;
+  submission_uploaded_at: string | null;
 }
 
 export async function GET(request: Request) {
@@ -60,14 +66,16 @@ export async function GET(request: Request) {
 
   let tasksQuery = admin
     .from("program_tasks")
-    .select("id, program_id, title, description, points, starts_at, due_at, assign_scope, created_by, created_at")
+    .select(
+      "id, program_id, title, description, points, starts_at, due_at, assign_scope, requires_zip, expected_zip_name, created_by, created_at"
+    )
     .order("created_at", { ascending: false })
     .limit(200);
 
   let assignmentsQuery = admin
     .from("task_assignments")
     .select(
-      "id, task_id, program_id, candidate_id, status, allocated_at, started_at, completed_at, delay_minutes, penalty_points, awarded_points"
+      "id, task_id, program_id, candidate_id, status, allocated_at, started_at, completed_at, delay_minutes, penalty_points, awarded_points, submission_file_name, submission_file_path, submission_file_size, submission_uploaded_at"
     )
     .order("allocated_at", { ascending: false })
     .limit(1000);
@@ -103,7 +111,7 @@ export async function GET(request: Request) {
       {
         error: `Could not load task tables: ${
           taskErr?.message || assignErr?.message
-        }. Run supabase_module6_tasks.sql in Supabase SQL Editor first.`,
+        }. Run supabase_module6_zip_update.sql in Supabase SQL Editor first.`,
       },
       { status: 500 }
     );
@@ -116,15 +124,25 @@ export async function GET(request: Request) {
 
   const programMap = new Map(programList.map((p) => [p.id, p.name]));
   const profileMap = new Map(profileList.map((p) => [p.id, p]));
+  const taskMap = new Map(taskList.map((t) => [t.id, t]));
 
-  const assignmentsByTask = new Map<string, Array<AssignmentRow & { candidateName: string; candidateEmail: string; livePenaltyPoints: number; livePotentialPoints: number; isOverdue: boolean }>>();
+  const assignmentsByTask = new Map<
+    string,
+    Array<
+      AssignmentRow & {
+        candidateName: string;
+        candidateEmail: string;
+        livePenaltyPoints: number;
+        livePotentialPoints: number;
+        isOverdue: boolean;
+      }
+    >
+  >();
   const now = new Date();
 
   for (const task of taskList) {
     assignmentsByTask.set(task.id, []);
   }
-
-  const taskMap = new Map(taskList.map((t) => [t.id, t]));
 
   for (const a of assignmentList) {
     const task = taskMap.get(a.task_id);
@@ -146,7 +164,10 @@ export async function GET(request: Request) {
       candidateEmail: cand?.email || "",
       livePenaltyPoints: live.penaltyPoints,
       livePotentialPoints: live.awardedPoints,
-      isOverdue: a.status !== "completed" && a.status !== "cancelled" && now.getTime() > new Date(task.due_at).getTime(),
+      isOverdue:
+        a.status !== "completed" &&
+        a.status !== "cancelled" &&
+        now.getTime() > new Date(task.due_at).getTime(),
     });
     assignmentsByTask.set(a.task_id, list);
   }
@@ -182,6 +203,8 @@ export async function POST(request: Request) {
     dueAt?: string;
     assignScope?: "all" | "selected";
     candidateIds?: string[];
+    requiresZip?: boolean;
+    expectedZipName?: string;
   } = {};
 
   try {
@@ -195,6 +218,13 @@ export async function POST(request: Request) {
   const description = (body.description || "").trim();
   const points = Number(body.points);
   const assignScope = body.assignScope === "selected" ? "selected" : "all";
+  const requiresZip = Boolean(body.requiresZip);
+
+  let expectedZipName: string | null = null;
+  if (requiresZip && body.expectedZipName?.trim()) {
+    const raw = body.expectedZipName.trim().replace(/[/\]/g, "");
+    expectedZipName = raw.toLowerCase().endsWith(".zip") ? raw : `${raw}.zip`;
+  }
 
   if (!programId) {
     return NextResponse.json({ error: "Please select a program." }, { status: 400 });
@@ -258,9 +288,13 @@ export async function POST(request: Request) {
       starts_at: startsDate.toISOString(),
       due_at: dueDate.toISOString(),
       assign_scope: assignScope,
+      requires_zip: requiresZip,
+      expected_zip_name: expectedZipName,
       created_by: auth.profile.id,
     })
-    .select("id, program_id, title, description, points, starts_at, due_at, assign_scope, created_at")
+    .select(
+      "id, program_id, title, description, points, starts_at, due_at, assign_scope, requires_zip, expected_zip_name, created_at"
+    )
     .single();
 
   if (insertErr || !createdTask) {

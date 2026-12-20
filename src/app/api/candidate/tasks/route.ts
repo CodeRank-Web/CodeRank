@@ -6,6 +6,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const MAX_ZIP_BYTES = 25 * 1024 * 1024; // 25 MB
+
 interface RawAssignment {
   id: string;
   task_id: string;
@@ -18,6 +20,9 @@ interface RawAssignment {
   delay_minutes: number;
   penalty_points: number;
   awarded_points: number;
+  submission_file_name: string | null;
+  submission_file_size: number | null;
+  submission_uploaded_at: string | null;
 }
 
 interface RawTask {
@@ -27,6 +32,8 @@ interface RawTask {
   points: number;
   starts_at: string;
   due_at: string;
+  requires_zip: boolean;
+  expected_zip_name: string | null;
 }
 
 export async function GET() {
@@ -37,7 +44,7 @@ export async function GET() {
   const { data: assignments, error: aErr } = await admin
     .from("task_assignments")
     .select(
-      "id, task_id, program_id, candidate_id, status, allocated_at, started_at, completed_at, delay_minutes, penalty_points, awarded_points"
+      "id, task_id, program_id, candidate_id, status, allocated_at, started_at, completed_at, delay_minutes, penalty_points, awarded_points, submission_file_name, submission_file_size, submission_uploaded_at"
     )
     .eq("candidate_id", auth.profile.id)
     .neq("status", "cancelled")
@@ -58,7 +65,7 @@ export async function GET() {
   const taskIds = Array.from(new Set(assignList.map((a) => a.task_id)));
   const { data: tasks, error: tErr } = await admin
     .from("program_tasks")
-    .select("id, title, description, points, starts_at, due_at")
+    .select("id, title, description, points, starts_at, due_at, requires_zip, expected_zip_name")
     .in("id", taskIds);
 
   if (tErr) {
@@ -99,6 +106,8 @@ export async function GET() {
         points: t.points,
         startsAt: t.starts_at,
         dueAt: t.due_at,
+        requiresZip: Boolean(t.requires_zip),
+        expectedZipName: t.expected_zip_name,
         allocatedAt: a.allocated_at,
         startedAt: a.started_at,
         completedAt: a.completed_at,
@@ -107,6 +116,8 @@ export async function GET() {
         penaltyPoints: live.penaltyPoints,
         currentPoints: live.awardedPoints,
         awardedPoints: a.awarded_points,
+        submissionFileName: a.submission_file_name,
+        submissionUploadedAt: a.submission_uploaded_at,
         isNotStartedYet: nowMs < startMs,
         isOverdue: a.status !== "completed" && nowMs > dueMs,
       };
@@ -120,15 +131,29 @@ export async function POST(request: Request) {
   const auth = await requireApprovedUser();
   if (auth.error) return auth.error;
 
-  let body: { assignmentId?: string; action?: "start" | "complete" } = {};
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
-  }
+  const contentType = request.headers.get("content-type") || "";
+  let assignmentId = "";
+  let action: "start" | "complete" | "" = "";
+  let uploadedFile: File | null = null;
 
-  const assignmentId = body.assignmentId?.trim();
-  const action = body.action;
+  if (contentType.includes("multipart/form-data")) {
+    const form = await request.formData();
+    assignmentId = String(form.get("assignmentId") || "").trim();
+    action = String(form.get("action") || "complete").trim() as "start" | "complete";
+    const maybeFile = form.get("file");
+    if (maybeFile instanceof File && maybeFile.size > 0) {
+      uploadedFile = maybeFile;
+    }
+  } else {
+    let body: { assignmentId?: string; action?: "start" | "complete" } = {};
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    }
+    assignmentId = body.assignmentId?.trim() || "";
+    action = body.action || "";
+  }
 
   if (!assignmentId || (action !== "start" && action !== "complete")) {
     return NextResponse.json({ error: "assignmentId and valid action are required." }, { status: 400 });
@@ -137,7 +162,7 @@ export async function POST(request: Request) {
   const admin = createAdminClient();
   const { data: assignment, error: fetchErr } = await admin
     .from("task_assignments")
-    .select("id, task_id, candidate_id, status, started_at")
+    .select("id, task_id, program_id, candidate_id, status, started_at")
     .eq("id", assignmentId)
     .eq("candidate_id", auth.profile.id)
     .maybeSingle();
@@ -154,7 +179,7 @@ export async function POST(request: Request) {
 
   const { data: task } = await admin
     .from("program_tasks")
-    .select("id, points, starts_at, due_at")
+    .select("id, points, starts_at, due_at, requires_zip, expected_zip_name")
     .eq("id", assignment.task_id)
     .maybeSingle();
 
@@ -183,7 +208,86 @@ export async function POST(request: Request) {
     return NextResponse.json({ status: "in_progress" });
   }
 
-  // Complete task & compute server-enforced late penalty (-1 pt per 15 mins delay)
+  // Handle .zip requirement enforcement on completion
+  let submissionFileName: string | null = null;
+  let submissionFilePath: string | null = null;
+  let submissionFileSize: number | null = null;
+  let submissionUploadedAt: string | null = null;
+
+  if (task.requires_zip) {
+    if (!uploadedFile) {
+      return NextResponse.json(
+        {
+          error: task.expected_zip_name
+            ? `You must upload "${task.expected_zip_name}" to complete this task.`
+            : "You must upload a .zip file to complete this task.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const originalName = uploadedFile.name.trim();
+    if (!originalName.toLowerCase().endsWith(".zip")) {
+      return NextResponse.json(
+        { error: "Only .zip files are accepted for task submission." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      task.expected_zip_name &&
+      originalName.toLowerCase() !== task.expected_zip_name.toLowerCase()
+    ) {
+      return NextResponse.json(
+        {
+          error: `Please upload the exact required file name: "${task.expected_zip_name}".`,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (uploadedFile.size > MAX_ZIP_BYTES) {
+      return NextResponse.json(
+        { error: "ZIP file exceeds the 25 MB limit." },
+        { status: 400 }
+      );
+    }
+
+    const buffer = Buffer.from(await uploadedFile.arrayBuffer());
+    // Check ZIP magic bytes: starts with "PK" (0x50 0x4B)
+    if (buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
+      return NextResponse.json(
+        { error: "Uploaded file is not a valid ZIP archive." },
+        { status: 400 }
+      );
+    }
+
+    // Ensure bucket exists (best-effort)
+    await admin.storage.createBucket("task-submissions", { public: false }).catch(() => {});
+
+    const safeFileName = originalName.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const storagePath = `${assignment.program_id}/${assignment.task_id}/${auth.profile.id}/${Date.now()}-${safeFileName}`;
+
+    const { error: uploadErr } = await admin.storage
+      .from("task-submissions")
+      .upload(storagePath, buffer, {
+        contentType: "application/zip",
+        upsert: true,
+      });
+
+    if (uploadErr) {
+      return NextResponse.json(
+        { error: `Failed to store .zip file: ${uploadErr.message}` },
+        { status: 500 }
+      );
+    }
+
+    submissionFileName = originalName;
+    submissionFilePath = storagePath;
+    submissionFileSize = buffer.length;
+    submissionUploadedAt = now.toISOString();
+  }
+
   const calc = calculateTaskPoints(task.points, task.due_at, now);
 
   const { error } = await admin
@@ -195,6 +299,10 @@ export async function POST(request: Request) {
       delay_minutes: calc.delayMinutes,
       penalty_points: calc.penaltyPoints,
       awarded_points: calc.awardedPoints,
+      submission_file_name: submissionFileName,
+      submission_file_path: submissionFilePath,
+      submission_file_size: submissionFileSize,
+      submission_uploaded_at: submissionUploadedAt,
     })
     .eq("id", assignment.id);
 
@@ -205,5 +313,6 @@ export async function POST(request: Request) {
     delayMinutes: calc.delayMinutes,
     penaltyPoints: calc.penaltyPoints,
     awardedPoints: calc.awardedPoints,
+    submissionFileName,
   });
 }

@@ -10,6 +10,8 @@ interface CandidateTaskItem {
   points: number;
   startsAt: string;
   dueAt: string;
+  requiresZip: boolean;
+  expectedZipName: string | null;
   allocatedAt: string;
   startedAt: string | null;
   completedAt: string | null;
@@ -18,6 +20,8 @@ interface CandidateTaskItem {
   penaltyPoints: number;
   currentPoints: number;
   awardedPoints: number;
+  submissionFileName: string | null;
+  submissionUploadedAt: string | null;
   isNotStartedYet: boolean;
   isOverdue: boolean;
 }
@@ -33,6 +37,7 @@ export default function CandidateTasksPanel() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<Record<string, File | null>>({});
 
   const [sortBy, setSortBy] = useState<SortBy>("allocated_at");
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
@@ -65,18 +70,46 @@ export default function CandidateTasksPanel() {
     setBusyId(`${action}-${item.assignmentId}`);
     setErrorMsg(null);
     setNoticeMsg(null);
+
     try {
-      const res = await fetch("/api/candidate/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assignmentId: item.assignmentId, action }),
-      });
+      let res: Response;
+
+      if (action === "complete" && item.requiresZip) {
+        const file = selectedFiles[item.assignmentId];
+        if (!file) {
+          setErrorMsg(
+            item.expectedZipName
+              ? `Please select "${item.expectedZipName}" before completing this task.`
+              : "Please select a .zip file before completing this task."
+          );
+          setBusyId(null);
+          return;
+        }
+        const formData = new FormData();
+        formData.append("assignmentId", item.assignmentId);
+        formData.append("action", "complete");
+        formData.append("file", file);
+
+        res = await fetch("/api/candidate/tasks", {
+          method: "POST",
+          body: formData,
+        });
+      } else {
+        res = await fetch("/api/candidate/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assignmentId: item.assignmentId, action }),
+        });
+      }
+
       const data = await res.json();
       if (!res.ok) {
         setErrorMsg(data.error || "Could not update task.");
         return;
       }
+
       if (action === "complete") {
+        setSelectedFiles((prev) => ({ ...prev, [item.assignmentId]: null }));
         setNoticeMsg(
           data.penaltyPoints > 0
             ? `Completed "${item.title}"! Awarded ${data.awardedPoints} pts (-${data.penaltyPoints} late penalty).`
@@ -249,121 +282,191 @@ export default function CandidateTasksPanel() {
           <div className="empty">No tasks allocated to you yet.</div>
         ) : (
           <div style={{ display: "grid", gap: 12 }}>
-            {visibleTasks.map((t) => (
-              <div
-                key={t.assignmentId}
-                style={{
-                  padding: 16,
-                  borderRadius: 12,
-                  background: "#080d18",
-                  border: t.isOverdue
-                    ? "1px solid rgba(244, 63, 94, 0.45)"
-                    : "1px solid var(--line)",
-                }}
-              >
+            {visibleTasks.map((t) => {
+              const pickedFile = selectedFiles[t.assignmentId] ?? null;
+              return (
                 <div
+                  key={t.assignmentId}
                   style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: 10,
-                    justifyContent: "space-between",
-                    alignItems: "flex-start",
+                    padding: 16,
+                    borderRadius: 12,
+                    background: "#080d18",
+                    border: t.isOverdue
+                      ? "1px solid rgba(244, 63, 94, 0.45)"
+                      : "1px solid var(--line)",
                   }}
                 >
-                  <div style={{ flex: 1, minWidth: 240 }}>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <strong style={{ fontSize: 16 }}>{t.title}</strong>
-                      <span className="pill" style={{ fontWeight: 700 }}>
-                        {t.status === "completed"
-                          ? `Earned ${t.awardedPoints} / ${t.points} pts`
-                          : `${t.points} pts`}
-                      </span>
-                      <span
-                        className="pill"
-                        style={
-                          t.isOverdue
-                            ? {
-                                background: "rgba(244, 63, 94, 0.16)",
-                                color: "#fda4af",
-                                borderColor: "rgba(244, 63, 94, 0.4)",
-                              }
-                            : undefined
-                        }
-                      >
-                        {t.status === "completed"
-                          ? "Completed"
-                          : t.isOverdue
-                          ? `Overdue (${t.delayMinutes}m late)`
-                          : t.isNotStartedYet
-                          ? "Upcoming"
-                          : t.status === "in_progress"
-                          ? "In Progress"
-                          : "Assigned"}
-                      </span>
-                    </div>
-
-                    <p
-                      style={{
-                        margin: "10px 0",
-                        fontSize: 13,
-                        color: "#cbd5e1",
-                        lineHeight: 1.55,
-                        whiteSpace: "pre-wrap",
-                      }}
-                    >
-                      {t.description}
-                    </p>
-
-                    <div style={{ fontSize: 12, color: "#94a3b8", display: "grid", gap: 3 }}>
-                      <div>Allocated: {new Date(t.allocatedAt).toLocaleString()}</div>
-                      <div>
-                        Time Slot: {new Date(t.startsAt).toLocaleString()} →{" "}
-                        <strong style={{ color: "#e6edf7" }}>
-                          {new Date(t.dueAt).toLocaleString()}
-                        </strong>
-                      </div>
-                      {t.status !== "completed" && t.isOverdue && (
-                        <div style={{ color: "#fda4af" }}>
-                          Late penalty active (-1 pt / 15 mins): currently -{t.penaltyPoints} pts (
-                          <strong>{t.currentPoints} pts</strong> if completed now)
-                        </div>
-                      )}
-                      {t.status === "completed" && t.completedAt && (
-                        <div>
-                          Completed: {new Date(t.completedAt).toLocaleString()}
-                          {t.penaltyPoints > 0 ? ` (-${t.penaltyPoints} late penalty)` : " (On time)"}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {t.status !== "completed" && (
-                    <div className="actions" style={{ gap: 8, flexWrap: "wrap" }}>
-                      {t.status === "scheduled" && (
-                        <button
-                          type="button"
-                          className="btn secondary small"
-                          disabled={t.isNotStartedYet || busyId !== null}
-                          onClick={() => handleAction(t, "start")}
+                  <div
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: 12,
+                      justifyContent: "space-between",
+                      alignItems: "flex-start",
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: 240 }}>
+                      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                        <strong style={{ fontSize: 16 }}>{t.title}</strong>
+                        <span className="pill" style={{ fontWeight: 700 }}>
+                          {t.status === "completed"
+                            ? `Earned ${t.awardedPoints} / ${t.points} pts`
+                            : `${t.points} pts`}
+                        </span>
+                        <span
+                          className="pill"
+                          style={
+                            t.isOverdue
+                              ? {
+                                  background: "rgba(244, 63, 94, 0.16)",
+                                  color: "#fda4af",
+                                  borderColor: "rgba(244, 63, 94, 0.4)",
+                                }
+                              : undefined
+                          }
                         >
-                          {busyId === `start-${t.assignmentId}` ? "Starting..." : "Start Task"}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn success small"
-                        disabled={t.isNotStartedYet || busyId !== null}
-                        onClick={() => handleAction(t, "complete")}
+                          {t.status === "completed"
+                            ? "Completed"
+                            : t.isOverdue
+                            ? `Overdue (${t.delayMinutes}m late)`
+                            : t.isNotStartedYet
+                            ? "Upcoming"
+                            : t.status === "in_progress"
+                            ? "In Progress"
+                            : "Assigned"}
+                        </span>
+                        {t.requiresZip && (
+                          <span
+                            className="pill"
+                            style={{
+                              background: "rgba(59, 130, 246, 0.16)",
+                              color: "#93c5fd",
+                              borderColor: "rgba(59, 130, 246, 0.4)",
+                            }}
+                          >
+                            📦 Upload {t.expectedZipName || ".zip"} required
+                          </span>
+                        )}
+                      </div>
+
+                      <p
+                        style={{
+                          margin: "10px 0",
+                          fontSize: 13,
+                          color: "#cbd5e1",
+                          lineHeight: 1.55,
+                          whiteSpace: "pre-wrap",
+                        }}
                       >
-                        {busyId === `complete-${t.assignmentId}`
-                          ? "Submitting..."
-                          : "Mark Completed"}
-                      </button>
+                        {t.description}
+                      </p>
+
+                      <div style={{ fontSize: 12, color: "#94a3b8", display: "grid", gap: 3 }}>
+                        <div>Allocated: {new Date(t.allocatedAt).toLocaleString()}</div>
+                        <div>
+                          Time Slot: {new Date(t.startsAt).toLocaleString()} →{" "}
+                          <strong style={{ color: "#e6edf7" }}>
+                            {new Date(t.dueAt).toLocaleString()}
+                          </strong>
+                        </div>
+                        {t.status !== "completed" && t.isOverdue && (
+                          <div style={{ color: "#fda4af" }}>
+                            Late penalty active (-1 pt / 15 mins): currently -{t.penaltyPoints} pts (
+                            <strong>{t.currentPoints} pts</strong> if completed now)
+                          </div>
+                        )}
+                        {t.status === "completed" && t.completedAt && (
+                          <div>
+                            Completed: {new Date(t.completedAt).toLocaleString()}
+                            {t.penaltyPoints > 0
+                              ? ` (-${t.penaltyPoints} late penalty)`
+                              : " (On time)"}
+                            {t.submissionFileName ? ` · Uploaded: ${t.submissionFileName}` : ""}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  )}
+
+                    {t.status !== "completed" && (
+                      <div
+                        style={{
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 8,
+                          alignItems: "flex-end",
+                          minWidth: t.requiresZip ? 240 : undefined,
+                        }}
+                      >
+                        {t.requiresZip && (
+                          <div style={{ width: "100%" }}>
+                            <label
+                              style={{
+                                display: "block",
+                                fontSize: 12,
+                                color: "#93c5fd",
+                                marginBottom: 4,
+                              }}
+                            >
+                              {t.expectedZipName
+                                ? `Upload "${t.expectedZipName}" to complete:`
+                                : "Upload .zip file to complete:"}
+                            </label>
+                            <input
+                              type="file"
+                              accept=".zip,application/zip,application/x-zip-compressed"
+                              disabled={t.isNotStartedYet || busyId !== null}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] ?? null;
+                                setSelectedFiles((prev) => ({
+                                  ...prev,
+                                  [t.assignmentId]: file,
+                                }));
+                              }}
+                              style={{
+                                fontSize: 12,
+                                color: "#cbd5e1",
+                                maxWidth: 240,
+                              }}
+                            />
+                          </div>
+                        )}
+
+                        <div className="actions" style={{ gap: 8, flexWrap: "wrap" }}>
+                          {t.status === "scheduled" && (
+                            <button
+                              type="button"
+                              className="btn secondary small"
+                              disabled={t.isNotStartedYet || busyId !== null}
+                              onClick={() => handleAction(t, "start")}
+                            >
+                              {busyId === `start-${t.assignmentId}` ? "Starting..." : "Start Task"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn success small"
+                            disabled={
+                              t.isNotStartedYet ||
+                              busyId !== null ||
+                              (t.requiresZip && !pickedFile)
+                            }
+                            onClick={() => handleAction(t, "complete")}
+                          >
+                            {busyId === `complete-${t.assignmentId}`
+                              ? t.requiresZip
+                                ? "Uploading..."
+                                : "Submitting..."
+                              : t.requiresZip
+                              ? "Upload .zip & Complete"
+                              : "Mark Completed"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
