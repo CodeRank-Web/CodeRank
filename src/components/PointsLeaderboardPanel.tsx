@@ -1,0 +1,135 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+
+interface LeaderboardEntry {
+  rank: number;
+  candidateId: string;
+  fullName: string;
+  email: string;
+  programName: string;
+  totalPoints: number;
+  completedCount: number;
+  assignedCount: number;
+  totalPenalty: number;
+}
+
+interface PointsLeaderboardPanelProps {
+  programId?: string;
+  isAdmin?: boolean;
+}
+
+export default function PointsLeaderboardPanel({
+  programId = "",
+  isAdmin = false,
+}: PointsLeaderboardPanelProps) {
+  const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadLeaderboard = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const qs = programId ? `?programId=${encodeURIComponent(programId)}` : "";
+      const res = await fetch(`/api/leaderboard/points${qs}`, { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error || "Failed to load points leaderboard.");
+        return;
+      }
+      setEntries(data.leaderboard || []);
+    } catch {
+      setErrorMsg("Network error while loading points leaderboard.");
+    } finally {
+      setLoading(false);
+    }
+  }, [programId]);
+
+  useEffect(() => {
+    loadLeaderboard();
+  }, [loadLeaderboard]);
+
+  return (
+    <div className="panel" style={{ marginBottom: 18 }}>
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 10,
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginBottom: 12,
+        }}
+      >
+        <div>
+          <h3 style={{ margin: 0 }}>Points Leaderboard</h3>
+          <small className="muted">
+            Ranked by total task points earned (-1 pt per 15 mins late delay).
+          </small>
+        </div>
+        <button className="btn secondary small" onClick={loadLeaderboard} disabled={loading}>
+          {loading ? "Refreshing..." : "Refresh"}
+        </button>
+      </div>
+
+      {errorMsg && (
+        <div style={{ color: "var(--rose)", fontSize: 13, marginBottom: 10 }}>{errorMsg}</div>
+      )}
+
+      {loading && entries.length === 0 ? (
+        <div className="empty">Loading points rankings...</div>
+      ) : entries.length === 0 ? (
+        <div className="empty">No ranked candidates yet.</div>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+            <thead>
+              <tr style={{ textAlign: "left", borderBottom: "1px solid var(--line)" }}>
+                <th style={{ padding: "10px 8px", width: 64 }}>Rank</th>
+                <th style={{ padding: "10px 8px" }}>Candidate</th>
+                {isAdmin && <th style={{ padding: "10px 8px" }}>Program</th>}
+                <th style={{ padding: "10px 8px" }}>Tasks Done</th>
+                <th style={{ padding: "10px 8px" }}>Late Penalty</th>
+                <th style={{ padding: "10px 8px", textAlign: "right" }}>Points</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((row) => (
+                <tr key={row.candidateId} style={{ borderBottom: "1px solid var(--line)" }}>
+                  <td style={{ padding: "10px 8px", fontWeight: 700 }}>
+                    {row.rank === 1
+                      ? "🥇 #1"
+                      : row.rank === 2
+                      ? "🥈 #2"
+                      : row.rank === 3
+                      ? "🥉 #3"
+                      : `#${row.rank}`}
+                  </td>
+                  <td style={{ padding: "10px 8px" }}>
+                    <div style={{ fontWeight: 600 }}>{row.fullName}</div>
+                    {isAdmin && row.email && <small className="muted">{row.email}</small>}
+                  </td>
+                  {isAdmin && (
+                    <td style={{ padding: "10px 8px" }}>
+                      <span className="pill">{row.programName}</span>
+                    </td>
+                  )}
+                  <td style={{ padding: "10px 8px" }}>
+                    {row.completedCount} / {row.assignedCount}
+                  </td>
+                  <td style={{ padding: "10px 8px", color: row.totalPenalty > 0 ? "#fda4af" : "inherit" }}>
+                    {row.totalPenalty > 0 ? `-${row.totalPenalty} pts` : "0"}
+                  </td>
+                  <td style={{ padding: "10px 8px", textAlign: "right", fontWeight: 700, fontSize: 15 }}>
+                    {row.totalPoints} pts
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

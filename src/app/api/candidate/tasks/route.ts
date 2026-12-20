@@ -1,0 +1,209 @@
+import { NextResponse } from "next/server";
+import { requireApprovedUser } from "@/lib/auth";
+import { calculateTaskPoints } from "@/lib/tasks";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+interface RawAssignment {
+  id: string;
+  task_id: string;
+  program_id: string;
+  candidate_id: string;
+  status: "scheduled" | "in_progress" | "completed" | "cancelled";
+  allocated_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  delay_minutes: number;
+  penalty_points: number;
+  awarded_points: number;
+}
+
+interface RawTask {
+  id: string;
+  title: string;
+  description: string;
+  points: number;
+  starts_at: string;
+  due_at: string;
+}
+
+export async function GET() {
+  const auth = await requireApprovedUser();
+  if (auth.error) return auth.error;
+
+  const admin = createAdminClient();
+  const { data: assignments, error: aErr } = await admin
+    .from("task_assignments")
+    .select(
+      "id, task_id, program_id, candidate_id, status, allocated_at, started_at, completed_at, delay_minutes, penalty_points, awarded_points"
+    )
+    .eq("candidate_id", auth.profile.id)
+    .neq("status", "cancelled")
+    .order("allocated_at", { ascending: false });
+
+  if (aErr) {
+    return NextResponse.json(
+      { error: `Could not load assigned tasks: ${aErr.message}` },
+      { status: 500 }
+    );
+  }
+
+  const assignList = (assignments ?? []) as RawAssignment[];
+  if (assignList.length === 0) {
+    return NextResponse.json({ tasks: [], totalPoints: 0 });
+  }
+
+  const taskIds = Array.from(new Set(assignList.map((a) => a.task_id)));
+  const { data: tasks, error: tErr } = await admin
+    .from("program_tasks")
+    .select("id, title, description, points, starts_at, due_at")
+    .in("id", taskIds);
+
+  if (tErr) {
+    return NextResponse.json({ error: tErr.message }, { status: 500 });
+  }
+
+  const taskMap = new Map(((tasks ?? []) as RawTask[]).map((t) => [t.id, t]));
+  const now = new Date();
+  let totalPoints = 0;
+
+  const items = assignList
+    .map((a) => {
+      const t = taskMap.get(a.task_id);
+      if (!t) return null;
+
+      if (a.status === "completed") {
+        totalPoints += a.awarded_points;
+      }
+
+      const live =
+        a.status === "completed"
+          ? {
+              delayMinutes: a.delay_minutes,
+              penaltyPoints: a.penalty_points,
+              awardedPoints: a.awarded_points,
+            }
+          : calculateTaskPoints(t.points, t.due_at, now);
+
+      const nowMs = now.getTime();
+      const startMs = new Date(t.starts_at).getTime();
+      const dueMs = new Date(t.due_at).getTime();
+
+      return {
+        assignmentId: a.id,
+        taskId: t.id,
+        title: t.title,
+        description: t.description,
+        points: t.points,
+        startsAt: t.starts_at,
+        dueAt: t.due_at,
+        allocatedAt: a.allocated_at,
+        startedAt: a.started_at,
+        completedAt: a.completed_at,
+        status: a.status,
+        delayMinutes: live.delayMinutes,
+        penaltyPoints: live.penaltyPoints,
+        currentPoints: live.awardedPoints,
+        awardedPoints: a.awarded_points,
+        isNotStartedYet: nowMs < startMs,
+        isOverdue: a.status !== "completed" && nowMs > dueMs,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+
+  return NextResponse.json({ tasks: items, totalPoints });
+}
+
+export async function POST(request: Request) {
+  const auth = await requireApprovedUser();
+  if (auth.error) return auth.error;
+
+  let body: { assignmentId?: string; action?: "start" | "complete" } = {};
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
+
+  const assignmentId = body.assignmentId?.trim();
+  const action = body.action;
+
+  if (!assignmentId || (action !== "start" && action !== "complete")) {
+    return NextResponse.json({ error: "assignmentId and valid action are required." }, { status: 400 });
+  }
+
+  const admin = createAdminClient();
+  const { data: assignment, error: fetchErr } = await admin
+    .from("task_assignments")
+    .select("id, task_id, candidate_id, status, started_at")
+    .eq("id", assignmentId)
+    .eq("candidate_id", auth.profile.id)
+    .maybeSingle();
+
+  if (fetchErr || !assignment) {
+    return NextResponse.json({ error: "Task assignment not found." }, { status: 404 });
+  }
+  if (assignment.status === "cancelled") {
+    return NextResponse.json({ error: "This task assignment was cancelled." }, { status: 400 });
+  }
+  if (assignment.status === "completed") {
+    return NextResponse.json({ error: "This task is already completed." }, { status: 400 });
+  }
+
+  const { data: task } = await admin
+    .from("program_tasks")
+    .select("id, points, starts_at, due_at")
+    .eq("id", assignment.task_id)
+    .maybeSingle();
+
+  if (!task) {
+    return NextResponse.json({ error: "Associated task not found." }, { status: 404 });
+  }
+
+  const now = new Date();
+  if (now.getTime() < new Date(task.starts_at).getTime()) {
+    return NextResponse.json(
+      { error: `This task opens at ${new Date(task.starts_at).toLocaleString()}.` },
+      { status: 400 }
+    );
+  }
+
+  if (action === "start") {
+    const { error } = await admin
+      .from("task_assignments")
+      .update({
+        status: "in_progress",
+        started_at: assignment.started_at || now.toISOString(),
+      })
+      .eq("id", assignment.id);
+
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ status: "in_progress" });
+  }
+
+  // Complete task & compute server-enforced late penalty (-1 pt per 15 mins delay)
+  const calc = calculateTaskPoints(task.points, task.due_at, now);
+
+  const { error } = await admin
+    .from("task_assignments")
+    .update({
+      status: "completed",
+      started_at: assignment.started_at || now.toISOString(),
+      completed_at: now.toISOString(),
+      delay_minutes: calc.delayMinutes,
+      penalty_points: calc.penaltyPoints,
+      awarded_points: calc.awardedPoints,
+    })
+    .eq("id", assignment.id);
+
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+
+  return NextResponse.json({
+    status: "completed",
+    delayMinutes: calc.delayMinutes,
+    penaltyPoints: calc.penaltyPoints,
+    awardedPoints: calc.awardedPoints,
+  });
+}

@@ -4,6 +4,8 @@ import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import LiveRoomPanel from "@/components/LiveRoomPanel";
+import CandidateTasksPanel from "@/components/CandidateTasksPanel";
+import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
 import type { Profile, CandidateWindow } from "@/lib/types";
 
 function initials(name: string) {
@@ -16,7 +18,7 @@ function initials(name: string) {
 }
 
 export default function CandidatePortal({ profile }: { profile: Profile }) {
-  const [tab, setTab] = useState<"assessments" | "leaderboard" | "live">("assessments");
+  const [tab, setTab] = useState<"assessments" | "tasks" | "leaderboard" | "live">("assessments");
   const [windows, setWindows] = useState<CandidateWindow[]>([]);
   const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
   const [serverNow, setServerNow] = useState<number>(Date.now());
@@ -63,6 +65,12 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
             onClick={() => setTab("assessments")}
           >
             <span className="ico">◷</span> My assessments
+          </button>
+          <button
+            className={tab === "tasks" ? "active" : ""}
+            onClick={() => setTab("tasks")}
+          >
+            <span className="ico">📋</span> My tasks
           </button>
           <button
             className={tab === "leaderboard" ? "active" : ""}
@@ -113,6 +121,8 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
             <strong>
               {tab === "assessments"
                 ? "My Assessments"
+                : tab === "tasks"
+                ? "My Tasks"
                 : tab === "leaderboard"
                 ? "Leaderboard"
                 : "Live Room"}
@@ -127,6 +137,9 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
         <div className="mobile-nav">
           <button className={tab === "assessments" ? "active" : ""} onClick={() => setTab("assessments")}>
             My assessments
+          </button>
+          <button className={tab === "tasks" ? "active" : ""} onClick={() => setTab("tasks")}>
+            My tasks
           </button>
           <button className={tab === "leaderboard" ? "active" : ""} onClick={() => setTab("leaderboard")}>
             Leaderboard
@@ -241,6 +254,7 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
                   <p className="sub">Live standings across all graded community assessments.</p>
                 </div>
               </div>
+              <PointsLeaderboardPanel programId={profile.program_id ?? ""} />
 
               <div className="panel">
                 {leaderboard.map((c, i) => (
@@ -282,6 +296,21 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
             </section>
           )}
 
+          {tab === "tasks" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">ALLOCATED TASKS</div>
+                  <h1>My Tasks</h1>
+                  <p className="sub">
+                    View task descriptions, points, and deadlines. Sort by allocation time or points.
+                  </p>
+                </div>
+                <span className="pill">● -1 pt / 15m late</span>
+              </div>
+              <CandidateTasksPanel />
+            </section>
+          )}
           {tab === "live" && (
             <section>
               <div className="page-head">

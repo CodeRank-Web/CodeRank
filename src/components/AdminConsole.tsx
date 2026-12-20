@@ -5,6 +5,8 @@ import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import LiveRoomPanel from "@/components/LiveRoomPanel";
 import BanManagementPanel from "@/components/BanManagementPanel";
+import AdminTaskManagerPanel from "@/components/AdminTaskManagerPanel";
+import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
 import type {
   Program,
   Profile,
@@ -24,6 +26,7 @@ type AdminTab =
   | "assessments"
   | "submissions"
   | "leaderboard"
+  | "tasks"
   | "live"
   | "bans"
   | "security"
@@ -585,6 +588,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     { id: "questions", label: "Question bank", ico: "▤" },
     { id: "assessments", label: "Assessments & windows", ico: "◷" },
     { id: "submissions", label: "Submissions", ico: "▣" },
+    { id: "tasks", label: "Task manager", ico: "📋" },
     { id: "leaderboard", label: "Leaderboard", ico: "♛" },
     { id: "live", label: "Live room", ico: "🎙" },
     { id: "bans", label: "Bans & moderation", ico: "⛔" },
@@ -603,7 +607,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
         <div className="nav">
           <div className="nav-label">Workspace</div>
-          {navItems.slice(0, 9).map((item) => (
+          {navItems.slice(0, 10).map((item) => (
             <button
               key={item.id}
               className={tab === item.id ? "active" : ""}
@@ -1365,6 +1369,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                         </small>
                       </div>
                     </div>
+              <PointsLeaderboardPanel isAdmin={true} programId={activeProgramId} />
                     <div className="progress">
                       <span style={{ width: `${Math.min(100, Math.round((c.points / maxPoints) * 100))}%` }} />
                     </div>
@@ -1488,6 +1493,22 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
             </section>
           )}
 
+          {/* TASK MANAGER (MODULE 6: PROGRAM TASK ALLOCATION & LATE PENALTY) */}
+          {tab === "tasks" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">TASK ALLOCATION &amp; TIME SLOTS</div>
+                  <h1>Task Manager</h1>
+                  <p className="sub">
+                    Allocate tasks with descriptions, time slots, and points to all or selected candidates in a program.
+                  </p>
+                </div>
+                <span className="pill">● Module 6</span>
+              </div>
+              <AdminTaskManagerPanel defaultProgramId={activeProgramId} />
+            </section>
+          )}
           {/* USER BAN MANAGEMENT (MODULE 4: BAN, UNBAN, REMOVE & AUDIT LOG) */}
           {tab === "bans" && (
             <section>
