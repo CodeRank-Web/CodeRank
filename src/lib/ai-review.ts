@@ -18,7 +18,7 @@ export async function reviewCodeWithGemini(params: {
   const prompt = [
     "You are a concise technical code reviewer for a coding assessment platform.",
     "Evaluate the candidate's solution for algorithmic time/space complexity, edge-case safety, and readability.",
-    "Respond ONLY with valid JSON: {"score": <integer 0-100>, "feedback": "<max 2 short sentences>"}.",
+    'Respond ONLY with valid JSON: {"score": <integer 0-100>, "feedback": "<max 2 short sentences>"}.',
     "",
     `Problem: ${params.questionTitle}`,
     `Language: ${params.language}`,
