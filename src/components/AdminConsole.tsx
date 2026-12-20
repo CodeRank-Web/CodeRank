@@ -262,6 +262,23 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     refreshAll();
   }
 
+  async function handleDeleteAssessment(id: string, name: string) {
+    if (
+      !window.confirm(
+        `Delete "${name}"? This will also remove all assigned candidate windows and submissions for this assessment.`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/admin/assessments/${id}`, {
+      method: "DELETE",
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return notify(data.error || "Failed to delete assessment", true);
+    notify("Assessment deleted.");
+    refreshAll();
+  }
+
   async function handleSaveWindow() {
     if (!editingWindow) return;
     const res = await fetch(`/api/admin/windows/${editingWindow.id}`, {
@@ -949,6 +966,13 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                           <option>Live</option>
                           <option>Completed</option>
                         </select>
+                        <button
+                          className="btn secondary small"
+                          style={{ color: "#f87171", borderColor: "rgba(248, 113, 113, 0.35)" }}
+                          onClick={() => handleDeleteAssessment(a.id, a.name)}
+                        >
+                          Delete
+                        </button>
                       </div>
                     </div>
                   ))}
