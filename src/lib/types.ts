@@ -118,3 +118,22 @@ export interface PlatformSettings {
   leaderboard_visibility: string;
   evaluation_mode: "tests_only" | "tests_and_ai";
 }
+
+export interface FileSecurityScan {
+  id: string;
+  sha256: string;
+  file_name: string;
+  storage_path: string | null;
+  mime_type: string;
+  file_size: number;
+  verdict: "clean" | "suspicious" | "malicious" | "queued" | "unscanned";
+  malicious_count: number;
+  suspicious_count: number;
+  total_engines: number;
+  mcafee_result: string | null;
+  vt_analysis_id: string | null;
+  vt_permalink: string | null;
+  uploaded_by: string | null;
+  scanned_at: string;
+  created_at: string;
+}

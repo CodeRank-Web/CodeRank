@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { scanFileBuffer, validateFilePreUpload } from "@/lib/file-security";
 
 function parseCsvLine(line: string): string[] {
   const cols: string[] = [];
@@ -36,8 +37,40 @@ export async function POST(request: Request) {
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "No file uploaded." }, { status: 400 });
   }
-  if (file.size > 20 * 1024 * 1024) {
-    return NextResponse.json({ error: "File exceeds 20 MB limit." }, { status: 400 });
+
+  const buffer = Buffer.from(await file.arrayBuffer());
+
+  // 1. Pre-upload MIME, allowlist, size & magic-byte validation
+  const validation = validateFilePreUpload(file.name, file.type, buffer);
+  if (!validation.ok) {
+    return NextResponse.json({ error: validation.error }, { status: 400 });
+  }
+
+  // 2. SHA-256 cache lookup + VirusTotal multi-engine scan (incl. McAfee/Trellix)
+  const scanOutcome = await scanFileBuffer({
+    buffer,
+    fileName: file.name,
+    mimeType: validation.mime,
+    uploadedBy: auth.profile.id,
+  });
+
+  if (!scanOutcome.allowed) {
+    return NextResponse.json(
+      {
+        error: scanOutcome.blockedReason || "File blocked by malware scanner.",
+        security: {
+          sha256: scanOutcome.scan.sha256,
+          verdict: scanOutcome.scan.verdict,
+          maliciousCount: scanOutcome.scan.malicious_count,
+          suspiciousCount: scanOutcome.scan.suspicious_count,
+          totalEngines: scanOutcome.scan.total_engines,
+          mcafeeResult: scanOutcome.scan.mcafee_result,
+          cached: scanOutcome.cached,
+          vtPermalink: scanOutcome.scan.vt_permalink,
+        },
+      },
+      { status: 422 }
+    );
   }
 
   const admin = createAdminClient();
@@ -53,12 +86,11 @@ export async function POST(request: Request) {
   }
 
   const safeName = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-  const buffer = Buffer.from(await file.arrayBuffer());
 
   const { error: uploadError } = await admin.storage
     .from("question-files")
     .upload(safeName, buffer, {
-      contentType: file.type || "application/octet-stream",
+      contentType: validation.mime,
       upsert: false,
     });
 
@@ -68,6 +100,12 @@ export async function POST(request: Request) {
       { status: 500 }
     );
   }
+
+  // Link stored path to the security scan record for safe download gating
+  await admin
+    .from("file_security_scans")
+    .update({ storage_path: safeName })
+    .eq("sha256", scanOutcome.scan.sha256);
 
   // If CSV, also bulk-import rows into the active program's isolated Question Bank
   let importedCount = 0;
@@ -137,5 +175,17 @@ export async function POST(request: Request) {
     ok: true,
     storagePath: safeName,
     importedCount,
+    security: {
+      sha256: scanOutcome.scan.sha256,
+      verdict: scanOutcome.scan.verdict,
+      maliciousCount: scanOutcome.scan.malicious_count,
+      suspiciousCount: scanOutcome.scan.suspicious_count,
+      totalEngines: scanOutcome.scan.total_engines,
+      mcafeeResult: scanOutcome.scan.mcafee_result,
+      cached: scanOutcome.cached,
+      vtConfigured: scanOutcome.vtConfigured,
+      rateLimited: Boolean(scanOutcome.rateLimited),
+      vtPermalink: scanOutcome.scan.vt_permalink,
+    },
   });
 }

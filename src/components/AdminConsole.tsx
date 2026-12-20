@@ -11,6 +11,7 @@ import type {
   CandidateWindow,
   Submission,
   PlatformSettings,
+  FileSecurityScan,
 } from "@/lib/types";
 
 type AdminTab =
@@ -21,6 +22,7 @@ type AdminTab =
   | "assessments"
   | "submissions"
   | "leaderboard"
+  | "security"
   | "settings";
 
 interface OverviewData {
@@ -82,6 +84,9 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [securityScans, setSecurityScans] = useState<FileSecurityScan[]>([]);
+  const [vtConfigured, setVtConfigured] = useState(false);
+  const [standaloneScanStatus, setStandaloneScanStatus] = useState("Select any file to run a VirusTotal + McAfee malware check");
 
   // Manual Question Form state
   const [qTitle, setQTitle] = useState("");
@@ -131,7 +136,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   const refreshAll = useCallback(async () => {
     try {
       const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
-      const [progR, ovR, candR, qR, aR, wR, subR, lbR, setR] = await Promise.all([
+      const [progR, ovR, candR, qR, aR, wR, subR, lbR, setR, secR] = await Promise.all([
         fetch("/api/admin/programs"),
         fetch(`/api/admin/overview${qs}`),
         fetch(`/api/admin/candidates${qs}`),
@@ -141,6 +146,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
         fetch(`/api/admin/submissions${qs}`),
         fetch(`/api/leaderboard${qs}`),
         fetch("/api/admin/settings"),
+        fetch("/api/admin/security/scans"),
       ]);
       if (progR.ok) {
         const progList: Program[] = (await progR.json()).programs ?? [];
@@ -154,6 +160,11 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
       if (subR.ok) setSubmissions((await subR.json()).submissions ?? []);
       if (lbR.ok) setLeaderboard((await lbR.json()).leaderboard ?? []);
       if (setR.ok) setSettings((await setR.json()).settings ?? null);
+      if (secR.ok) {
+        const secData = await secR.json();
+        setSecurityScans(secData.scans ?? []);
+        setVtConfigured(Boolean(secData.vtConfigured));
+      }
     } catch {
       notify("Failed to load workspace data.", true);
     }
@@ -257,7 +268,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploadStatus(`Uploading ${file.name}...`);
+    setUploadStatus(`Scanning ${file.name} (magic bytes + VirusTotal/McAfee)...`);
     const targetProgramId = activeProgramId || programs[0]?.id || "";
     const fd = new FormData();
     fd.append("file", file);
@@ -265,12 +276,57 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     const res = await fetch("/api/admin/questions/upload", { method: "POST", body: fd });
     const data = await res.json();
     if (!res.ok) {
-      setUploadStatus(`Error: ${data.error}`);
-      return notify(data.error || "Upload failed", true);
+      setUploadStatus(`Blocked: ${data.error}`);
+      refreshAll();
+      return notify(data.error || "Upload blocked", true);
     }
+    const sec = data.security;
+    const secLabel = sec
+      ? ` · Security: ${String(sec.verdict).toUpperCase()}${
+          sec.totalEngines ? ` (${sec.maliciousCount}/${sec.totalEngines} engines)` : ""
+        }${sec.cached ? " [cached]" : ""}${sec.mcafeeResult ? ` · ${sec.mcafeeResult}` : ""}`
+      : "";
     const extra = data.importedCount > 0 ? ` · Imported ${data.importedCount} CSV questions` : "";
-    setUploadStatus(`Uploaded to Supabase Storage: ${data.storagePath}${extra}`);
-    notify(`Uploaded ${file.name}${extra}`);
+    setUploadStatus(`Stored: ${data.storagePath}${extra}${secLabel}`);
+    notify(`Verified & uploaded ${file.name}${extra}`);
+    refreshAll();
+  }
+
+  async function handleStandaloneScan(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStandaloneScanStatus(`Scanning ${file.name} via VirusTotal (70+ engines incl. McAfee)...`);
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch("/api/admin/security/scans", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) {
+      const msg = data.blockedReason || data.error || "Threat detected";
+      setStandaloneScanStatus(`BLOCKED: ${msg}`);
+      notify(msg, true);
+      refreshAll();
+      return;
+    }
+    const s = data.scan as FileSecurityScan | undefined;
+    const summary = s
+      ? `${s.file_name}: ${s.verdict.toUpperCase()} (${s.malicious_count}/${s.total_engines} engines${
+          s.mcafee_result ? ` · ${s.mcafee_result}` : ""
+        }${data.cached ? " · SHA-256 cache hit" : ""})`
+      : "Scan completed.";
+    setStandaloneScanStatus(summary);
+    notify(summary);
+    refreshAll();
+  }
+
+  async function handleRefreshScan(scanId: string) {
+    const res = await fetch("/api/admin/security/scans", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scanId }),
+    });
+    const data = await res.json();
+    if (!res.ok) return notify(data.error || "Refresh failed", true);
+    notify(`Scan status: ${data.scan?.verdict ?? "updated"}`);
     refreshAll();
   }
 
@@ -453,6 +509,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     { id: "assessments", label: "Assessments & windows", ico: "◷" },
     { id: "submissions", label: "Submissions", ico: "▣" },
     { id: "leaderboard", label: "Leaderboard", ico: "♛" },
+    { id: "security", label: "File security", ico: "🛡" },
     { id: "settings", label: "Settings", ico: "⚙" },
   ];
 
@@ -485,6 +542,17 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
         <div className="nav">
           <div className="nav-label">System</div>
+          <button
+            className={tab === "security" ? "active" : ""}
+            onClick={() => setTab("security")}
+          >
+            <span className="ico">🛡</span> File security
+            {securityScans.filter((s) => s.verdict === "malicious" || s.verdict === "suspicious").length > 0 ? (
+              <span style={{ marginLeft: "auto", color: "var(--rose)", fontWeight: 700 }}>
+                {securityScans.filter((s) => s.verdict === "malicious" || s.verdict === "suspicious").length}
+              </span>
+            ) : null}
+          </button>
           <button
             className={tab === "settings" ? "active" : ""}
             onClick={() => setTab("settings")}
@@ -1314,6 +1382,179 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                     </div>
                   ))}
                   {programs.length === 0 && <div className="empty">No programs found.</div>}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* FILE SECURITY (MODULE 5: VIRUSTOTAL + MCAFEE + MAGIC BYTES + SHA-256 CACHE) */}
+          {tab === "security" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">MALWARE &amp; FILE SECURITY</div>
+                  <h1>File Security Scanner</h1>
+                  <p className="sub">
+                    Every upload is validated with magic-byte checks, hashed with SHA-256 for zero-quota caching, and scanned via VirusTotal (70+ engines including McAfee/Trellix).
+                  </p>
+                </div>
+                <span className="pill">
+                  {vtConfigured
+                    ? "● VirusTotal + McAfee Active"
+                    : "⚠ Local Checks Only (Add VIRUSTOTAL_API_KEY)"}
+                </span>
+              </div>
+
+              <div className="stats">
+                <div className="card">
+                  <div className="stat-top">Total scanned <span>🛡</span></div>
+                  <div className="stat-num">{securityScans.length}</div>
+                  <div className="trend">SHA-256 deduplicated</div>
+                </div>
+                <div className="card">
+                  <div className="stat-top">Verified clean <span>✓</span></div>
+                  <div className="stat-num">
+                    {securityScans.filter((s) => s.verdict === "clean").length}
+                  </div>
+                  <div className="muted" style={{ fontSize: 11 }}>Cleared for storage &amp; download</div>
+                </div>
+                <div className="card">
+                  <div className="stat-top">Blocked threats <span>✕</span></div>
+                  <div className="stat-num">
+                    {
+                      securityScans.filter(
+                        (s) => s.verdict === "malicious" || s.verdict === "suspicious"
+                      ).length
+                    }
+                  </div>
+                  <div className="muted" style={{ fontSize: 11 }}>Malicious or suspicious files rejected</div>
+                </div>
+                <div className="card">
+                  <div className="stat-top">Queued / unscanned <span>◷</span></div>
+                  <div className="stat-num">
+                    {
+                      securityScans.filter(
+                        (s) => s.verdict === "queued" || s.verdict === "unscanned"
+                      ).length
+                    }
+                  </div>
+                  <div className="muted" style={{ fontSize: 11 }}>Click Re-check to poll VirusTotal</div>
+                </div>
+              </div>
+
+              <div className="panel">
+                <h3>On-demand file scan</h3>
+                <p className="hint">
+                  Test any allowed file (PDF, DOCX, CSV, TXT, MD, PNG, JPG — max 20 MB) against magic-byte inspection and VirusTotal/McAfee before distributing it. Avoid uploading confidential secrets since VirusTotal Public API is shared with the security community.
+                </p>
+                <div className="actions" style={{ alignItems: "center" }}>
+                  <label className="btn secondary" style={{ cursor: "pointer" }}>
+                    Select file to scan
+                    <input
+                      type="file"
+                      accept=".pdf,.docx,.csv,.txt,.md,.png,.jpg,.jpeg"
+                      style={{ display: "none" }}
+                      onChange={handleStandaloneScan}
+                    />
+                  </label>
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {standaloneScanStatus}
+                  </span>
+                </div>
+              </div>
+
+              <div className="panel">
+                <h3>Scan audit log &amp; SHA-256 cache</h3>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>FILE</th>
+                        <th>SHA-256</th>
+                        <th>VERDICT</th>
+                        <th>DETECTIONS</th>
+                        <th>MCAFEE / TRELLIX</th>
+                        <th>SCANNED</th>
+                        <th>ACTION</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {securityScans.map((s) => (
+                        <tr key={s.id}>
+                          <td>
+                            <strong>{s.file_name}</strong>
+                            <small className="muted" style={{ display: "block" }}>
+                              {Math.max(1, Math.round(s.file_size / 1024))} KB · {s.mime_type}
+                            </small>
+                          </td>
+                          <td className="muted" style={{ fontFamily: "monospace", fontSize: 12 }}>
+                            {s.sha256.slice(0, 14)}…
+                          </td>
+                          <td>
+                            <span
+                              className={`status ${
+                                s.verdict === "clean"
+                                  ? "approved"
+                                  : s.verdict === "malicious" || s.verdict === "suspicious"
+                                  ? "rejected"
+                                  : "pending"
+                              }`}
+                            >
+                              {s.verdict.toUpperCase()}
+                            </span>
+                          </td>
+                          <td>
+                            {s.total_engines > 0
+                              ? `${s.malicious_count} malicious / ${s.total_engines}`
+                              : "Pending"}
+                          </td>
+                          <td className="muted">{s.mcafee_result || "—"}</td>
+                          <td className="muted">{fmtDate(s.scanned_at)}</td>
+                          <td>
+                            <div className="actions">
+                              {(s.verdict === "queued" || s.verdict === "unscanned") && (
+                                <button
+                                  className="btn secondary small"
+                                  onClick={() => handleRefreshScan(s.id)}
+                                >
+                                  Re-check
+                                </button>
+                              )}
+                              {s.storage_path &&
+                                s.verdict !== "malicious" &&
+                                s.verdict !== "suspicious" && (
+                                  <a
+                                    className="btn secondary small"
+                                    href={`/api/files/download?path=${encodeURIComponent(
+                                      s.storage_path
+                                    )}`}
+                                  >
+                                    Safe download
+                                  </a>
+                                )}
+                              {s.vt_permalink && (
+                                <a
+                                  className="btn secondary small"
+                                  href={s.vt_permalink}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  VT report ↗
+                                </a>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                      {securityScans.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="empty">
+                            No files scanned yet. Upload a question brief/CSV or test a file above.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </section>
