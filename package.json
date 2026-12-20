@@ -9,8 +9,12 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@livekit/components-react": "^2.9.26",
+    "@livekit/components-styles": "^1.2.0",
     "@supabase/ssr": "^0.6.1",
     "@supabase/supabase-js": "^2.49.1",
+    "livekit-client": "^2.26.3",
+    "livekit-server-sdk": "^2.21.0",
     "next": "15.5.28",
     "react": "^19.2.1",
     "react-dom": "^19.2.1"

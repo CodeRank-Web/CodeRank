@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
+import LiveRoomPanel from "@/components/LiveRoomPanel";
 import type {
   Program,
   Profile,
@@ -22,6 +23,7 @@ type AdminTab =
   | "assessments"
   | "submissions"
   | "leaderboard"
+  | "live"
   | "security"
   | "settings";
 
@@ -582,6 +584,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     { id: "assessments", label: "Assessments & windows", ico: "◷" },
     { id: "submissions", label: "Submissions", ico: "▣" },
     { id: "leaderboard", label: "Leaderboard", ico: "♛" },
+    { id: "live", label: "Live room", ico: "🎙" },
     { id: "security", label: "File security", ico: "🛡" },
     { id: "settings", label: "Settings", ico: "⚙" },
   ];
@@ -597,7 +600,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
         <div className="nav">
           <div className="nav-label">Workspace</div>
-          {navItems.slice(0, 7).map((item) => (
+          {navItems.slice(0, 8).map((item) => (
             <button
               key={item.id}
               className={tab === item.id ? "active" : ""}
@@ -1457,6 +1460,28 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                   {programs.length === 0 && <div className="empty">No programs found.</div>}
                 </div>
               </div>
+            </section>
+          )}
+
+          {/* LIVE ROOM (MODULE 2: LIVEKIT VOICE, HD VIDEO & 1080P SCREEN SHARE) */}
+          {tab === "live" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">REALTIME COLLABORATION</div>
+                  <h1>Live Room</h1>
+                  <p className="sub">
+                    Join your active program&apos;s voice/video/screen-share room or open a 1-on-1 code review room.
+                  </p>
+                </div>
+                <span className="pill">● LiveKit Cloud</span>
+              </div>
+              <LiveRoomPanel
+                isAdmin={true}
+                programs={programs}
+                defaultProgramId={activeProgramId}
+                defaultProgramName={activeProgram?.name ?? "All programs"}
+              />
             </section>
           )}
 

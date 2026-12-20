@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
+import LiveRoomPanel from "@/components/LiveRoomPanel";
 import type { Profile, CandidateWindow } from "@/lib/types";
 
 function initials(name: string) {
@@ -15,7 +16,7 @@ function initials(name: string) {
 }
 
 export default function CandidatePortal({ profile }: { profile: Profile }) {
-  const [tab, setTab] = useState<"assessments" | "leaderboard">("assessments");
+  const [tab, setTab] = useState<"assessments" | "leaderboard" | "live">("assessments");
   const [windows, setWindows] = useState<CandidateWindow[]>([]);
   const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
   const [serverNow, setServerNow] = useState<number>(Date.now());
@@ -69,6 +70,12 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
           >
             <span className="ico">♛</span> Leaderboard
           </button>
+          <button
+            className={tab === "live" ? "active" : ""}
+            onClick={() => setTab("live")}
+          >
+            <span className="ico">🎙</span> Live room
+          </button>
           {(profile.role === "admin" || profile.role === "superadmin") && (
             <Link
               href="/admin"
@@ -103,7 +110,13 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
         <header className="topbar">
           <div className="crumb">
             CodeRank <span style={{ color: "#53627d" }}>/</span>{" "}
-            <strong>{tab === "assessments" ? "My Assessments" : "Leaderboard"}</strong>
+            <strong>
+              {tab === "assessments"
+                ? "My Assessments"
+                : tab === "leaderboard"
+                ? "Leaderboard"
+                : "Live Room"}
+            </strong>
           </div>
           <div className="top-actions">
             <span className="pill">{profile.rank_title}</span>
@@ -117,6 +130,9 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
           </button>
           <button className={tab === "leaderboard" ? "active" : ""} onClick={() => setTab("leaderboard")}>
             Leaderboard
+          </button>
+          <button className={tab === "live" ? "active" : ""} onClick={() => setTab("live")}>
+            Live room
           </button>
         </div>
 
@@ -263,6 +279,26 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
                   <div className="empty">No ranked members yet.</div>
                 )}
               </div>
+            </section>
+          )}
+
+          {tab === "live" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">REALTIME COLLABORATION</div>
+                  <h1>Live Room</h1>
+                  <p className="sub">
+                    Voice chat, HD camera, and 1080p screen sharing scoped to your program.
+                  </p>
+                </div>
+                <span className="pill">● LiveKit Cloud</span>
+              </div>
+              <LiveRoomPanel
+                isAdmin={profile.role === "admin" || profile.role === "superadmin"}
+                defaultProgramId={profile.program_id ?? ""}
+                defaultProgramName={profile.programs?.name ?? ""}
+              />
             </section>
           )}
         </div>
