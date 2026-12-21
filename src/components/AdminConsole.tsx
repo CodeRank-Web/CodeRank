@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import LiveRoomPanel from "@/components/LiveRoomPanel";
+import QuestionBankUploadBox from "@/components/QuestionBankUploadBox";
 import AdminCodeSubmissionsPanel from "@/components/AdminCodeSubmissionsPanel";
 import AdminSubmissionsPointsPanel from "@/components/AdminSubmissionsPointsPanel";
 import BanManagementPanel from "@/components/BanManagementPanel";
@@ -34,7 +35,6 @@ type AdminTab =
   | "zip_submissions"
   | "live"
   | "bans"
-  | "security"
   | "settings";
 
 interface OverviewData {
@@ -598,7 +598,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     { id: "zip_submissions", label: "Submissions & points", ico: "📦" },
     { id: "live", label: "Live room", ico: "🎙" },
     { id: "bans", label: "Bans & moderation", ico: "⛔" },
-    { id: "security", label: "File security", ico: "🛡" },
     { id: "settings", label: "Settings", ico: "⚙" },
   ];
 
@@ -1012,6 +1011,12 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                   <p className="sub">Upload CSV/PDF question sets or author questions with hidden test cases.</p>
                 </div>
               </div>
+              <QuestionBankUploadBox
+                programs={programs}
+                defaultProgramId={activeProgramId}
+                onUploaded={() => { refreshAll(); }}
+              />
+
 
               <div className="panel">
                 <h3>Upload a question file or CSV sheet</h3>
@@ -1575,178 +1580,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
               <BanManagementPanel />
             </section>
           )}
-          {/* FILE SECURITY (MODULE 5: VIRUSTOTAL + MCAFEE + MAGIC BYTES + SHA-256 CACHE) */}
-          {tab === "security" && (
-            <section>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">MALWARE &amp; FILE SECURITY</div>
-                  <h1>File Security Scanner</h1>
-                  <p className="sub">
-                    Every upload is validated with magic-byte checks, hashed with SHA-256 for zero-quota caching, and scanned via VirusTotal (70+ engines including McAfee/Trellix).
-                  </p>
-                </div>
-                <span className="pill">
-                  {vtConfigured
-                    ? "● VirusTotal + McAfee Active"
-                    : "⚠ Local Checks Only (Add VIRUSTOTAL_API_KEY)"}
-                </span>
-              </div>
-
-              <div className="stats">
-                <div className="card">
-                  <div className="stat-top">Total scanned <span>🛡</span></div>
-                  <div className="stat-num">{securityScans.length}</div>
-                  <div className="trend">SHA-256 deduplicated</div>
-                </div>
-                <div className="card">
-                  <div className="stat-top">Verified clean <span>✓</span></div>
-                  <div className="stat-num">
-                    {securityScans.filter((s) => s.verdict === "clean").length}
-                  </div>
-                  <div className="muted" style={{ fontSize: 11 }}>Cleared for storage &amp; download</div>
-                </div>
-                <div className="card">
-                  <div className="stat-top">Blocked threats <span>✕</span></div>
-                  <div className="stat-num">
-                    {
-                      securityScans.filter(
-                        (s) => s.verdict === "malicious" || s.verdict === "suspicious"
-                      ).length
-                    }
-                  </div>
-                  <div className="muted" style={{ fontSize: 11 }}>Malicious or suspicious files rejected</div>
-                </div>
-                <div className="card">
-                  <div className="stat-top">Queued / unscanned <span>◷</span></div>
-                  <div className="stat-num">
-                    {
-                      securityScans.filter(
-                        (s) => s.verdict === "queued" || s.verdict === "unscanned"
-                      ).length
-                    }
-                  </div>
-                  <div className="muted" style={{ fontSize: 11 }}>Click Re-check to poll VirusTotal</div>
-                </div>
-              </div>
-
-              <div className="panel">
-                <h3>On-demand file scan</h3>
-                <p className="hint">
-                  Test any allowed file (PDF, DOCX, CSV, TXT, MD, PNG, JPG — max 20 MB) against magic-byte inspection and VirusTotal/McAfee before distributing it. Avoid uploading confidential secrets since VirusTotal Public API is shared with the security community.
-                </p>
-                <div className="actions" style={{ alignItems: "center" }}>
-                  <label className="btn secondary" style={{ cursor: "pointer" }}>
-                    Select file to scan
-                    <input
-                      type="file"
-                      accept=".pdf,.docx,.csv,.txt,.md,.png,.jpg,.jpeg"
-                      style={{ display: "none" }}
-                      onChange={handleStandaloneScan}
-                    />
-                  </label>
-                  <span className="muted" style={{ fontSize: 12 }}>
-                    {standaloneScanStatus}
-                  </span>
-                </div>
-              </div>
-
-              <div className="panel">
-                <h3>Scan audit log &amp; SHA-256 cache</h3>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>FILE</th>
-                        <th>SHA-256</th>
-                        <th>VERDICT</th>
-                        <th>DETECTIONS</th>
-                        <th>MCAFEE / TRELLIX</th>
-                        <th>SCANNED</th>
-                        <th>ACTION</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {securityScans.map((s) => (
-                        <tr key={s.id}>
-                          <td>
-                            <strong>{s.file_name}</strong>
-                            <small className="muted" style={{ display: "block" }}>
-                              {Math.max(1, Math.round(s.file_size / 1024))} KB · {s.mime_type}
-                            </small>
-                          </td>
-                          <td className="muted" style={{ fontFamily: "monospace", fontSize: 12 }}>
-                            {s.sha256.slice(0, 14)}…
-                          </td>
-                          <td>
-                            <span
-                              className={`status ${
-                                s.verdict === "clean"
-                                  ? "approved"
-                                  : s.verdict === "malicious" || s.verdict === "suspicious"
-                                  ? "rejected"
-                                  : "pending"
-                              }`}
-                            >
-                              {s.verdict.toUpperCase()}
-                            </span>
-                          </td>
-                          <td>
-                            {s.total_engines > 0
-                              ? `${s.malicious_count} malicious / ${s.total_engines}`
-                              : "Pending"}
-                          </td>
-                          <td className="muted">{s.mcafee_result || "—"}</td>
-                          <td className="muted">{fmtDate(s.scanned_at)}</td>
-                          <td>
-                            <div className="actions">
-                              {(s.verdict === "queued" || s.verdict === "unscanned") && (
-                                <button
-                                  className="btn secondary small"
-                                  onClick={() => handleRefreshScan(s.id)}
-                                >
-                                  Re-check
-                                </button>
-                              )}
-                              {s.storage_path &&
-                                s.verdict !== "malicious" &&
-                                s.verdict !== "suspicious" && (
-                                  <a
-                                    className="btn secondary small"
-                                    href={`/api/files/download?path=${encodeURIComponent(
-                                      s.storage_path
-                                    )}`}
-                                  >
-                                    Safe download
-                                  </a>
-                                )}
-                              {s.vt_permalink && (
-                                <a
-                                  className="btn secondary small"
-                                  href={s.vt_permalink}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  VT report ↗
-                                </a>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                      {securityScans.length === 0 && (
-                        <tr>
-                          <td colSpan={7} className="empty">
-                            No files scanned yet. Upload a question brief/CSV or test a file above.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </section>
-          )}
+          
 
           {/* SETTINGS */}
           {tab === "settings" && settings && (
