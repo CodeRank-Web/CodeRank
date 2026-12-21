@@ -189,3 +189,64 @@ export async function computeUnifiedLeaderboard(programId?: string | null): Prom
 
   return { ranked, pointsByUserId };
 }
+export async function syncCandidateProfilePoints(candidateId: string): Promise<{
+  totalPoints: number;
+  rankTitle: string;
+} | null> {
+  const admin = createAdminClient();
+  const [{ data: assignments }, { data: solutions }, { data: questions }] = await Promise.all([
+    admin
+      .from("task_assignments")
+      .select("status, awarded_points")
+      .eq("candidate_id", candidateId)
+      .eq("status", "completed"),
+    admin
+      .from("question_solutions")
+      .select("question_id, solved, awarded_points")
+      .eq("candidate_id", candidateId)
+      .eq("solved", true),
+    admin.from("questions").select("id, difficulty"),
+  ]);
+
+  const qDiffMap = new Map(
+    ((questions ?? []) as Array<{ id: string; difficulty?: string | null }>).map((q) => [
+      q.id,
+      q.difficulty ?? "medium",
+    ])
+  );
+
+  let taskPoints = 0;
+  let completedTasks = 0;
+  for (const a of (assignments ?? []) as Array<{ awarded_points?: number | null }>) {
+    completedTasks += 1;
+    taskPoints += Number(a.awarded_points ?? 0);
+  }
+
+  let questionPoints = 0;
+  let solvedQuestions = 0;
+  for (const s of (solutions ?? []) as Array<{
+    question_id: string;
+    awarded_points?: number | null;
+  }>) {
+    solvedQuestions += 1;
+    const pts =
+      Number(s.awarded_points ?? 0) > 0
+        ? Number(s.awarded_points)
+        : getQuestionDifficultyPoints(qDiffMap.get(s.question_id));
+    questionPoints += pts;
+  }
+
+  const totalPoints = taskPoints + questionPoints;
+  const rankTitle = deriveRankTitle(totalPoints, completedTasks + solvedQuestions);
+
+  await admin
+    .from("profiles")
+    .update({
+      points: totalPoints,
+      rank_title: rankTitle,
+      completed_assessments: completedTasks + solvedQuestions,
+    })
+    .eq("id", candidateId);
+
+  return { totalPoints, rankTitle };
+}

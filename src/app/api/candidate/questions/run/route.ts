@@ -1,3 +1,4 @@
+import { syncCandidateProfilePoints } from "@/lib/points";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
@@ -264,6 +265,7 @@ export async function POST(request: Request) {
     },
     { onConflict: "question_id,candidate_id" }
   );
+  await syncCandidateProfilePoints(auth.profile.id).catch(() => {});
 
   const codeHash = crypto
     .createHash("sha256")

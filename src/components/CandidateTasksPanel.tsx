@@ -30,6 +30,17 @@ type SortBy = "allocated_at" | "points";
 type SortOrder = "desc" | "asc";
 type StatusFilter = "all" | "pending" | "completed";
 
+function formatDuration(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (days > 0) return `${days}d ${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h ${mins}m ${secs}s`;
+  return `${mins}m ${secs}s`;
+}
+
 export default function CandidateTasksPanel() {
   const [tasks, setTasks] = useState<CandidateTaskItem[]>([]);
   const [totalPoints, setTotalPoints] = useState(0);
@@ -38,10 +49,16 @@ export default function CandidateTasksPanel() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Record<string, File | null>>({});
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const [sortBy, setSortBy] = useState<SortBy>("allocated_at");
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   const loadTasks = useCallback(async () => {
     setLoading(true);
@@ -158,7 +175,7 @@ export default function CandidateTasksPanel() {
         }}
       >
         <div className="panel" style={{ padding: 14 }}>
-          <small className="muted">Total Points Earned</small>
+          <small className="muted">Task Points Earned</small>
           <div style={{ fontSize: 24, fontWeight: 700, marginTop: 4 }}>{totalPoints} pts</div>
         </div>
         <div className="panel" style={{ padding: 14 }}>
@@ -284,6 +301,19 @@ export default function CandidateTasksPanel() {
           <div style={{ display: "grid", gap: 12 }}>
             {visibleTasks.map((t) => {
               const pickedFile = selectedFiles[t.assignmentId] ?? null;
+              const startsMs = new Date(t.startsAt).getTime();
+              const dueMs = new Date(t.dueAt).getTime();
+              const isUpcomingLive = t.status !== "completed" && nowMs < startsMs;
+              const isOverdueLive = t.status !== "completed" && nowMs > dueMs;
+              const msRemaining = dueMs - nowMs;
+              const isUrgent = !isOverdueLive && !isUpcomingLive && msRemaining > 0 && msRemaining <= 3600 * 1000;
+
+              const liveDelayMins = isOverdueLive
+                ? Math.max(1, Math.floor((nowMs - dueMs) / 60000))
+                : 0;
+              const livePenalty = isOverdueLive ? Math.ceil(liveDelayMins / 15) : 0;
+              const livePointsIfNow = Math.max(0, t.points - livePenalty);
+
               return (
                 <div
                   key={t.assignmentId}
@@ -291,8 +321,10 @@ export default function CandidateTasksPanel() {
                     padding: 16,
                     borderRadius: 12,
                     background: "#080d18",
-                    border: t.isOverdue
+                    border: isOverdueLive
                       ? "1px solid rgba(244, 63, 94, 0.45)"
+                      : isUrgent
+                      ? "1px solid rgba(245, 158, 11, 0.45)"
                       : "1px solid var(--line)",
                   }}
                 >
@@ -311,29 +343,35 @@ export default function CandidateTasksPanel() {
                         <span className="pill" style={{ fontWeight: 700 }}>
                           {t.status === "completed"
                             ? `Earned ${t.awardedPoints} / ${t.points} pts`
+                            : isOverdueLive
+                            ? `${livePointsIfNow} / ${t.points} pts now`
                             : `${t.points} pts`}
                         </span>
                         <span
                           className="pill"
                           style={
-                            t.isOverdue
+                            isOverdueLive
                               ? {
                                   background: "rgba(244, 63, 94, 0.16)",
                                   color: "#fda4af",
                                   borderColor: "rgba(244, 63, 94, 0.4)",
+                                }
+                              : isUrgent
+                              ? {
+                                  background: "rgba(245, 158, 11, 0.16)",
+                                  color: "#fcd34d",
+                                  borderColor: "rgba(245, 158, 11, 0.4)",
                                 }
                               : undefined
                           }
                         >
                           {t.status === "completed"
                             ? "Completed"
-                            : t.isOverdue
-                            ? `Overdue (${t.delayMinutes}m late)`
-                            : t.isNotStartedYet
-                            ? "Upcoming"
-                            : t.status === "in_progress"
-                            ? "In Progress"
-                            : "Assigned"}
+                            : isOverdueLive
+                            ? `Overdue (${liveDelayMins}m late)`
+                            : isUpcomingLive
+                            ? `Starts in ${formatDuration(startsMs - nowMs)}`
+                            : `⏱ Due in ${formatDuration(msRemaining)}`}
                         </span>
                         {t.requiresZip && (
                           <span
@@ -369,10 +407,10 @@ export default function CandidateTasksPanel() {
                             {new Date(t.dueAt).toLocaleString()}
                           </strong>
                         </div>
-                        {t.status !== "completed" && t.isOverdue && (
+                        {t.status !== "completed" && isOverdueLive && (
                           <div style={{ color: "#fda4af" }}>
-                            Late penalty active (-1 pt / 15 mins): currently -{t.penaltyPoints} pts (
-                            <strong>{t.currentPoints} pts</strong> if completed now)
+                            Late penalty preview (-1 pt / 15m): <strong>-{livePenalty} pts</strong> →
+                            submitting now awards <strong>{livePointsIfNow} pts</strong>
                           </div>
                         )}
                         {t.status === "completed" && t.completedAt && (
@@ -414,7 +452,7 @@ export default function CandidateTasksPanel() {
                             <input
                               type="file"
                               accept=".zip,application/zip,application/x-zip-compressed"
-                              disabled={t.isNotStartedYet || busyId !== null}
+                              disabled={isUpcomingLive || busyId !== null}
                               onChange={(e) => {
                                 const file = e.target.files?.[0] ?? null;
                                 setSelectedFiles((prev) => ({
@@ -436,7 +474,7 @@ export default function CandidateTasksPanel() {
                             <button
                               type="button"
                               className="btn secondary small"
-                              disabled={t.isNotStartedYet || busyId !== null}
+                              disabled={isUpcomingLive || busyId !== null}
                               onClick={() => handleAction(t, "start")}
                             >
                               {busyId === `start-${t.assignmentId}` ? "Starting..." : "Start Task"}
@@ -446,7 +484,7 @@ export default function CandidateTasksPanel() {
                             type="button"
                             className="btn success small"
                             disabled={
-                              t.isNotStartedYet ||
+                              isUpcomingLive ||
                               busyId !== null ||
                               (t.requiresZip && !pickedFile)
                             }
@@ -457,7 +495,11 @@ export default function CandidateTasksPanel() {
                                 ? "Uploading..."
                                 : "Submitting..."
                               : t.requiresZip
-                              ? "Upload .zip & Complete"
+                              ? isOverdueLive
+                                ? `Upload .zip (${livePointsIfNow} pts)`
+                                : "Upload .zip & Complete"
+                              : isOverdueLive
+                              ? `Complete (${livePointsIfNow} pts)`
                               : "Mark Completed"}
                           </button>
                         </div>

@@ -1,6 +1,16 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import CodeMirror from "@uiw/react-codemirror";
+import { oneDark } from "@codemirror/theme-one-dark";
+import { cpp } from "@codemirror/lang-cpp";
+import { python } from "@codemirror/lang-python";
+import { javascript } from "@codemirror/lang-javascript";
+import { java } from "@codemirror/lang-java";
+import { rust } from "@codemirror/lang-rust";
+import { go } from "@codemirror/lang-go";
+import { sql } from "@codemirror/lang-sql";
+import type { Extension } from "@codemirror/state";
 import {
   SUPPORTED_LANGUAGES,
   getDefaultTemplate,
@@ -42,8 +52,49 @@ interface ExecutionView {
   newlyEarnedPoints?: number;
 }
 
+interface PastSubmission {
+  id: string;
+  language: string;
+  code: string;
+  passed_tests: number;
+  total_tests: number;
+  is_correct: boolean;
+  verdict: string;
+  awarded_points: number;
+  created_at: string;
+}
+
 const POPULAR_LANGS = SUPPORTED_LANGUAGES.filter((l) => l.group === "popular");
 const OTHER_LANGS = SUPPORTED_LANGUAGES.filter((l) => l.group === "other");
+
+function getEditorExtensions(langId: string): Extension[] {
+  const id = langId.toLowerCase();
+  if (id === "c" || id === "cpp" || id === "c++" || id === "csharp" || id === "c#") {
+    return [cpp()];
+  }
+  if (id === "python" || id === "python3" || id === "py") {
+    return [python()];
+  }
+  if (id === "typescript" || id === "ts") {
+    return [javascript({ typescript: true, jsx: true })];
+  }
+  if (id === "javascript" || id === "js" || id === "node") {
+    return [javascript({ jsx: true })];
+  }
+  if (id === "java" || id === "kotlin" || id === "scala") {
+    return [java()];
+  }
+  if (id === "rust" || id === "rs") {
+    return [rust()];
+  }
+  if (id === "go" || id === "golang") {
+    return [go()];
+  }
+  if (id === "sql" || id === "sqlite" || id === "postgres") {
+    return [sql()];
+  }
+  return [];
+}
 
 export default function CandidateQuestionBankPanel() {
   const [questions, setQuestions] = useState<BankQuestion[]>([]);
@@ -53,6 +104,7 @@ export default function CandidateQuestionBankPanel() {
 
   const [search, setSearch] = useState("");
   const [difficultyFilter, setDifficultyFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "solved" | "unsolved">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const [language, setLanguage] = useState("javascript");
@@ -62,6 +114,11 @@ export default function CandidateQuestionBankPanel() {
 
   const [runError, setRunError] = useState<string | null>(null);
   const [execView, setExecView] = useState<ExecutionView | null>(null);
+
+  // Per-question submission history
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyItems, setHistoryItems] = useState<PastSubmission[]>([]);
 
   const loadQuestions = useCallback(async () => {
     setLoading(true);
@@ -99,6 +156,30 @@ export default function CandidateQuestionBankPanel() {
     [questions, selectedId]
   );
 
+  const loadHistory = useCallback(async (questionId: string) => {
+    setHistoryLoading(true);
+    try {
+      const res = await fetch(
+        `/api/candidate/questions/submissions?questionId=${encodeURIComponent(questionId)}`,
+        { cache: "no-store" }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setHistoryItems(data.submissions ?? []);
+      }
+    } catch {
+      // ignore transient history errors
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (showHistory && selectedId) {
+      loadHistory(selectedId);
+    }
+  }, [showHistory, selectedId, loadHistory]);
+
   function selectQuestion(q: BankQuestion) {
     setSelectedId(q.id);
     const lang = normalizeLanguageId(q.savedLanguage || q.language || "javascript");
@@ -107,6 +188,9 @@ export default function CandidateQuestionBankPanel() {
     setCustomInput("");
     setRunError(null);
     setExecView(null);
+    if (showHistory) {
+      loadHistory(q.id);
+    }
   }
 
   function handleLanguageChange(nextLang: string) {
@@ -116,55 +200,74 @@ export default function CandidateQuestionBankPanel() {
     }
   }
 
-  async function execute(mode: "run" | "submit") {
-    if (!selectedQuestion) return;
-    setRunning(mode);
-    setRunError(null);
-    setExecView(null);
+  const execute = useCallback(
+    async (mode: "run" | "submit") => {
+      if (!selectedQuestion || running !== null) return;
+      setRunning(mode);
+      setRunError(null);
+      setExecView(null);
 
-    try {
-      const res = await fetch("/api/candidate/questions/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          questionId: selectedQuestion.id,
-          language,
-          code,
-          mode,
-          customInput: mode === "run" ? customInput : "",
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setRunError(data.error || "Execution failed.");
-        return;
-      }
+      try {
+        const res = await fetch("/api/candidate/questions/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            questionId: selectedQuestion.id,
+            language,
+            code,
+            mode,
+            customInput: mode === "run" ? customInput : "",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setRunError(data.error || "Execution failed.");
+          return;
+        }
 
-      if (mode === "run") {
-        setExecView({
-          mode: "run",
-          stdout: data.stdout || "",
-          stderr: data.stderr || "",
-        });
-      } else {
-        setExecView({
-          mode: "submit",
-          correct: Boolean(data.correct),
-          verdict: data.correct ? "Correct" : "Incorrect",
-          passedTests: Number(data.passedTests ?? 0),
-          totalTests: Number(data.totalTests ?? 0),
-          stdout: data.stdout || "",
-          stderr: data.stderr || "",
-          newlyEarnedPoints: Number(data.newlyEarnedPoints ?? 0) || 0,
-        });
-        await loadQuestions();
+        if (mode === "run") {
+          setExecView({
+            mode: "run",
+            stdout: data.stdout || "",
+            stderr: data.stderr || "",
+          });
+        } else {
+          setExecView({
+            mode: "submit",
+            correct: Boolean(data.correct),
+            verdict: data.correct ? "Correct" : "Incorrect",
+            passedTests: Number(data.passedTests ?? 0),
+            totalTests: Number(data.totalTests ?? 0),
+            stdout: data.stdout || "",
+            stderr: data.stderr || "",
+            newlyEarnedPoints: Number(data.newlyEarnedPoints ?? 0) || 0,
+          });
+          await loadQuestions();
+          if (showHistory) {
+            await loadHistory(selectedQuestion.id);
+          }
+        }
+      } catch {
+        setRunError("Network error while running code.");
+      } finally {
+        setRunning(null);
       }
-    } catch {
-      setRunError("Network error while running code.");
-    } finally {
-      setRunning(null);
+    },
+    [selectedQuestion, running, language, code, customInput, loadQuestions, showHistory, loadHistory]
+  );
+
+  // Keyboard shortcuts: Ctrl/Cmd+Enter -> Run, Ctrl/Cmd+Shift+Enter -> Submit
+  const executeRef = useRef(execute);
+  executeRef.current = execute;
+
+  const handleEditorKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      executeRef.current(e.shiftKey ? "submit" : "run");
     }
-  }
+  }, []);
+
+  const editorExtensions = useMemo(() => getEditorExtensions(language), [language]);
 
   const filteredQuestions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -172,13 +275,31 @@ export default function CandidateQuestionBankPanel() {
       if (difficultyFilter !== "all" && item.difficulty.toLowerCase() !== difficultyFilter) {
         return false;
       }
+      if (statusFilter === "solved" && !item.solved) return false;
+      if (statusFilter === "unsolved" && item.solved) return false;
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q)
       );
     });
-  }, [questions, search, difficultyFilter]);
+  }, [questions, search, difficultyFilter, statusFilter]);
+
+  const difficultyStats = useMemo(() => {
+    const counts = {
+      easy: { solved: 0, total: 0 },
+      medium: { solved: 0, total: 0 },
+      hard: { solved: 0, total: 0 },
+    };
+    for (const q of questions) {
+      const d = q.difficulty.toLowerCase();
+      if (d === "easy" || d === "medium" || d === "hard") {
+        counts[d].total += 1;
+        if (q.solved) counts[d].solved += 1;
+      }
+    }
+    return counts;
+  }, [questions]);
 
   const solvedCount = questions.filter((q) => q.solved).length;
 
@@ -199,7 +320,7 @@ export default function CandidateQuestionBankPanel() {
         </div>
       )}
 
-      {/* Top Filter & Points Bar */}
+      {/* Top Filter & Breakdown Bar */}
       <div
         className="panel"
         style={{
@@ -224,7 +345,7 @@ export default function CandidateQuestionBankPanel() {
               borderRadius: 8,
               padding: "7px 11px",
               fontSize: 13,
-              minWidth: 200,
+              minWidth: 185,
             }}
           />
           <select
@@ -245,12 +366,37 @@ export default function CandidateQuestionBankPanel() {
             <option value="medium">Medium (10 pts)</option>
             <option value="hard">Hard (15 pts)</option>
           </select>
+          <select
+            aria-label="Filter status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as "all" | "solved" | "unsolved")}
+            style={{
+              background: "#080d18",
+              color: "var(--text)",
+              border: "1px solid var(--line)",
+              borderRadius: 8,
+              padding: "7px 10px",
+              fontSize: 13,
+            }}
+          >
+            <option value="all">All status</option>
+            <option value="unsolved">Unsolved only</option>
+            <option value="solved">Solved only</option>
+          </select>
         </div>
 
         <div className="actions" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <span className="pill">{SUPPORTED_LANGUAGES.length} Languages</span>
+          <span className="pill" style={{ color: "#86efac", fontSize: 11 }}>
+            Easy {difficultyStats.easy.solved}/{difficultyStats.easy.total}
+          </span>
+          <span className="pill" style={{ color: "#fcd34d", fontSize: 11 }}>
+            Med {difficultyStats.medium.solved}/{difficultyStats.medium.total}
+          </span>
+          <span className="pill" style={{ color: "#fda4af", fontSize: 11 }}>
+            Hard {difficultyStats.hard.solved}/{difficultyStats.hard.total}
+          </span>
           <span className="pill">
-            Solved: {solvedCount} / {questions.length}
+            Solved: {solvedCount}/{questions.length}
           </span>
           <span
             className="pill"
@@ -295,7 +441,7 @@ export default function CandidateQuestionBankPanel() {
               padding: 12,
               display: "grid",
               gap: 8,
-              maxHeight: 720,
+              maxHeight: 760,
               overflowY: "auto",
             }}
           >
@@ -350,7 +496,7 @@ export default function CandidateQuestionBankPanel() {
             )}
           </div>
 
-          {/* Right: Problem Statement + Multi-Language Editor + Output Console */}
+          {/* Right: Problem Statement + CodeMirror Editor + Output Console */}
           {selectedQuestion && (
             <div style={{ display: "grid", gap: 14 }}>
               <div className="panel">
@@ -365,7 +511,7 @@ export default function CandidateQuestionBankPanel() {
                   }}
                 >
                   <h3 style={{ margin: 0 }}>{selectedQuestion.title}</h3>
-                  <div className="actions" style={{ gap: 6 }}>
+                  <div className="actions" style={{ gap: 6, flexWrap: "wrap" }}>
                     <span className="pill">{selectedQuestion.difficulty}</span>
                     <span className="pill">{selectedQuestion.points} pts</span>
                     {selectedQuestion.totalTestCases > 0 && (
@@ -383,8 +529,107 @@ export default function CandidateQuestionBankPanel() {
                         ✓ Solved
                       </span>
                     )}
+                    <button
+                      type="button"
+                      className="btn secondary small"
+                      onClick={() => setShowHistory((v) => !v)}
+                    >
+                      {showHistory ? "Hide Submissions" : "My Submissions"}
+                    </button>
                   </div>
                 </div>
+
+                {showHistory && (
+                  <div
+                    style={{
+                      marginBottom: 14,
+                      padding: 12,
+                      borderRadius: 10,
+                      background: "#080d18",
+                      border: "1px solid var(--line)",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginBottom: 8,
+                      }}
+                    >
+                      <strong style={{ fontSize: 12, color: "#94a3b8" }}>
+                        Your Past Submissions ({historyItems.length})
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn secondary small"
+                        onClick={() => loadHistory(selectedQuestion.id)}
+                        disabled={historyLoading}
+                      >
+                        {historyLoading ? "Loading..." : "↻ Refresh"}
+                      </button>
+                    </div>
+                    {historyLoading && historyItems.length === 0 ? (
+                      <div className="muted" style={{ fontSize: 12 }}>
+                        Loading submission history...
+                      </div>
+                    ) : historyItems.length === 0 ? (
+                      <div className="muted" style={{ fontSize: 12 }}>
+                        No submissions for this problem yet.
+                      </div>
+                    ) : (
+                      <div style={{ display: "grid", gap: 6, maxHeight: 220, overflowY: "auto" }}>
+                        {historyItems.map((sub) => (
+                          <div
+                            key={sub.id}
+                            style={{
+                              display: "flex",
+                              flexWrap: "wrap",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              padding: "8px 10px",
+                              borderRadius: 8,
+                              background: "#0c1425",
+                              border: "1px solid var(--line)",
+                              fontSize: 12,
+                            }}
+                          >
+                            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                              <span
+                                style={{
+                                  fontWeight: 700,
+                                  color: sub.is_correct ? "#86efac" : "#fda4af",
+                                }}
+                              >
+                                {sub.is_correct ? "✓ Correct" : "✕ Incorrect"}
+                              </span>
+                              <span className="pill" style={{ fontSize: 11 }}>
+                                {sub.language}
+                              </span>
+                              <span className="muted">
+                                {sub.passed_tests}/{sub.total_tests} tests
+                              </span>
+                              <span className="muted">
+                                {new Date(sub.created_at).toLocaleString()}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn secondary small"
+                              onClick={() => {
+                                setLanguage(normalizeLanguageId(sub.language));
+                                setCode(sub.code);
+                              }}
+                            >
+                              Load in Editor
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <p
                   style={{
@@ -454,8 +699,8 @@ export default function CandidateQuestionBankPanel() {
                 )}
               </div>
 
-              {/* Code Editor & Output Console */}
-              <div className="panel">
+              {/* CodeMirror 6 Editor & Output Console */}
+              <div className="panel" onKeyDown={handleEditorKeyDown}>
                 <div
                   style={{
                     display: "flex",
@@ -516,6 +761,7 @@ export default function CandidateQuestionBankPanel() {
                       className="btn secondary small"
                       disabled={running !== null}
                       onClick={() => execute("run")}
+                      title="Shortcut: Ctrl+Enter"
                     >
                       {running === "run" ? "Running..." : "▶ Run Code"}
                     </button>
@@ -524,32 +770,41 @@ export default function CandidateQuestionBankPanel() {
                       className="btn success small"
                       disabled={running !== null}
                       onClick={() => execute("submit")}
+                      title="Shortcut: Ctrl+Shift+Enter"
                     >
                       {running === "submit" ? "Running Tests..." : "✓ Submit"}
                     </button>
                   </div>
                 </div>
 
-                <textarea
-                  rows={14}
-                  spellCheck={false}
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                  placeholder="Write your solution here..."
+                <div
                   style={{
-                    width: "100%",
-                    background: "#060a12",
-                    color: "#e6edf7",
-                    border: "1px solid var(--line)",
                     borderRadius: 10,
-                    padding: 12,
+                    overflow: "hidden",
+                    border: "1px solid var(--line)",
                     fontSize: 13,
-                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                    lineHeight: 1.5,
-                    boxSizing: "border-box",
-                    resize: "vertical",
                   }}
-                />
+                >
+                  <CodeMirror
+                    value={code}
+                    height="360px"
+                    theme={oneDark}
+                    extensions={editorExtensions}
+                    onChange={(val) => setCode(val)}
+                    basicSetup={{
+                      lineNumbers: true,
+                      highlightActiveLineGutter: true,
+                      foldGutter: true,
+                      autocompletion: true,
+                      bracketMatching: true,
+                      closeBrackets: true,
+                      indentOnInput: true,
+                    }}
+                  />
+                </div>
+                <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>
+                  Shortcuts: <code>Ctrl+Enter</code> to Run · <code>Ctrl+Shift+Enter</code> to Submit
+                </div>
 
                 <div style={{ marginTop: 10 }}>
                   <label
@@ -592,7 +847,6 @@ export default function CandidateQuestionBankPanel() {
                   </div>
                 )}
 
-                {/* RESULT PANEL: Correct / Incorrect + Passed Test Count + Visible Code Output */}
                 {execView && (
                   <div style={{ marginTop: 14, display: "grid", gap: 10 }}>
                     {execView.mode === "submit" && (

@@ -21,6 +21,30 @@ function initials(name: string) {
   );
 }
 
+
+const RANK_TIERS = [
+  { name: "Beginner", minPts: 0 },
+  { name: "Apprentice", minPts: 40 },
+  { name: "Specialist", minPts: 100 },
+  { name: "Expert", minPts: 200 },
+  { name: "Grandmaster", minPts: 300 },
+];
+
+function getNextRankProgress(points: number) {
+  let current = RANK_TIERS[0];
+  let next: { name: string; minPts: number } | null = null;
+  for (let i = 0; i < RANK_TIERS.length; i++) {
+    if (points >= RANK_TIERS[i].minPts) {
+      current = RANK_TIERS[i];
+      next = RANK_TIERS[i + 1] ?? null;
+    }
+  }
+  if (!next) return { nextName: "Max Tier", pct: 100, remaining: 0 };
+  const span = Math.max(1, next.minPts - current.minPts);
+  const pct = Math.min(100, Math.max(0, Math.round(((points - current.minPts) / span) * 100)));
+  return { nextName: next.name, pct, remaining: Math.max(0, next.minPts - points) };
+}
+
 export default function CandidatePortal({ profile }: { profile: Profile }) {
   const [tab, setTab] = useState<"tasks" | "questions" | "leaderboard" | "chat" | "live">("tasks");
   const [livePoints, setLivePoints] = useState<number>(profile.points ?? 0);
@@ -108,17 +132,47 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
           )}
         </div>
 
-        <div className="admin-chip">
-          <div className="avatar">{initials(profile.full_name)}</div>
-          <div style={{ minWidth: 0 }}>
-            <strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {profile.full_name}
-            </strong>
-            <small>
-              {liveRankTitle} · {livePoints} pts
-            </small>
-          </div>
-        </div>
+        {(() => {
+          const prog = getNextRankProgress(livePoints);
+          return (
+            <div className="admin-chip" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div className="avatar">{initials(profile.full_name)}</div>
+                <div style={{ minWidth: 0 }}>
+                  <strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {profile.full_name}
+                  </strong>
+                  <small>
+                    {liveRankTitle} · {livePoints} pts
+                  </small>
+                </div>
+              </div>
+              <div style={{ fontSize: 11, color: "#94a3b8" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                  <span>Next: {prog.nextName}</span>
+                  <span>{prog.remaining > 0 ? `${prog.remaining} pts left` : "Maxed"}</span>
+                </div>
+                <div
+                  style={{
+                    height: 5,
+                    borderRadius: 999,
+                    background: "rgba(148, 163, 184, 0.2)",
+                    overflow: "hidden",
+                  }}
+                >
+                  <div
+                    style={{
+                      height: "100%",
+                      width: `${prog.pct}%`,
+                      background: "linear-gradient(90deg, #38bdf8, #4ade80)",
+                      transition: "width 0.3s ease",
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </aside>
 
       <main>
