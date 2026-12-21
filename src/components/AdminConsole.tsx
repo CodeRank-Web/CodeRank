@@ -1,3 +1,4 @@
+import { createClient } from "@/lib/supabase/client";
 "use client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
@@ -96,6 +97,17 @@ export default function AdminConsole({
   initialData?: AdminInitialData;
 }) {
   const [tab, setTab] = useState<AdminTab>("overview");
+  const [visitedTabs, setVisitedTabs] = useState<Partial<Record<AdminTab, boolean>>>({
+    overview: true,
+  });
+
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+  }, [tab]);
+
+  const prefetchLiveRoom = useCallback(() => {
+    void import("@/components/LiveRoomPanel");
+  }, []);
   const [toastMsg, setToastMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const isSuperAdmin = adminProfile.role === "superadmin";
@@ -216,6 +228,60 @@ export default function AdminConsole({
     }
   }, [activeProgramId, notify]);
 
+
+  // Live approval requests: instant Realtime updates + tab-focus & 15s visible fallback
+  const lastLiveSyncRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        lastLiveSyncRef.current = Date.now();
+        void refreshCandidates();
+      }, 300);
+    };
+
+    const onVisibleOrFocus = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastLiveSyncRef.current > 5000) {
+        scheduleRefresh();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibleOrFocus);
+    window.addEventListener("focus", onVisibleOrFocus);
+
+    const pollInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        lastLiveSyncRef.current = Date.now();
+        void refreshCandidates();
+      }
+    }, 15000);
+
+    const supabase = createClient();
+    const channel = supabase
+      .channel("admin-profiles-realtime")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "profiles" },
+        (payload: { eventType?: string; new?: Record<string, unknown> }) => {
+          if (payload.eventType === "INSERT" && payload.new?.status === "pending") {
+            const who = String(payload.new.full_name || payload.new.email || "A new candidate");
+            notify(`New approval request from ${who}!`);
+          }
+          scheduleRefresh();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      clearInterval(pollInterval);
+      document.removeEventListener("visibilitychange", onVisibleOrFocus);
+      window.removeEventListener("focus", onVisibleOrFocus);
+      void supabase.removeChannel(channel);
+    };
+  }, [refreshCandidates, notify]);
 
   const skipInitialFetchRef = useRef(Boolean(initialData));
 
@@ -506,7 +572,7 @@ export default function AdminConsole({
               key={item.id}
               className={tab === item.id ? "active" : ""}
               onClick={() => setTab(item.id)}
-            >
+             onMouseEnter={item.id === "live" ? prefetchLiveRoom : undefined} onFocus={item.id === "live" ? prefetchLiveRoom : undefined}>
               <span className="ico">{item.ico}</span> {item.label}
               {item.badge ? (
                 <span style={{ marginLeft: "auto", color: "var(--amber)", fontWeight: 700 }}>
@@ -599,8 +665,8 @@ export default function AdminConsole({
 
         <div className="content">
           {/* OVERVIEW */}
-          {tab === "overview" && (
-            <section>
+          {(visitedTabs.overview || tab === "overview") && (
+            <section style={{ display: tab === "overview" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">ADMIN CONSOLE</div>
@@ -748,8 +814,8 @@ export default function AdminConsole({
           )}
 
           {/* CANDIDATES */}
-          {tab === "candidates" && (
-            <section>
+          {(visitedTabs.candidates || tab === "candidates") && (
+            <section style={{ display: tab === "candidates" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">ACCESS CONTROL</div>
@@ -873,8 +939,8 @@ export default function AdminConsole({
           )}
 
           {/* QUESTIONS */}
-          {tab === "questions" && (
-            <section>
+          {(visitedTabs.questions || tab === "questions") && (
+            <section style={{ display: tab === "questions" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">CONTENT LIBRARY</div>
@@ -1058,8 +1124,8 @@ export default function AdminConsole({
           )}
 
           {/* SUBMISSIONS */}
-          {tab === "submissions" && (
-            <section>
+          {(visitedTabs.submissions || tab === "submissions") && (
+            <section style={{ display: tab === "submissions" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">EVALUATION LOG</div>
@@ -1072,8 +1138,8 @@ export default function AdminConsole({
           )}
 
           {/* LEADERBOARD */}
-          {tab === "leaderboard" && (
-            <section>
+          {(visitedTabs.leaderboard || tab === "leaderboard") && (
+            <section style={{ display: tab === "leaderboard" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">PERFORMANCE</div>
@@ -1087,8 +1153,8 @@ export default function AdminConsole({
           )}
 
           {/* PROGRAMS (MULTI-PROGRAM MANAGEMENT) */}
-          {tab === "programs" && (
-            <section>
+          {(visitedTabs.programs || tab === "programs") && (
+            <section style={{ display: tab === "programs" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">MULTI-PROGRAM ARCHITECTURE</div>
@@ -1173,8 +1239,8 @@ export default function AdminConsole({
           )}
 
           {/* PROGRAM LIVE CHAT ROOM */}
-          {tab === "chat" && (
-            <section>
+          {(visitedTabs.chat || tab === "chat") && (
+            <section style={{ display: tab === "chat" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">PROGRAM DISCUSSION</div>
@@ -1194,8 +1260,8 @@ export default function AdminConsole({
             </section>
           )}
           {/* CANDIDATE .ZIP SUBMISSIONS & POINTS OVERVIEW */}
-          {tab === "zip_submissions" && (
-            <section>
+          {(visitedTabs.zip_submissions || tab === "zip_submissions") && (
+            <section style={{ display: tab === "zip_submissions" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">SUBMISSIONS &amp; SCORING</div>
@@ -1232,8 +1298,8 @@ export default function AdminConsole({
           )}
 
           {/* TASK MANAGER (MODULE 6: PROGRAM TASK ALLOCATION & LATE PENALTY) */}
-          {tab === "tasks" && (
-            <section>
+          {(visitedTabs.tasks || tab === "tasks") && (
+            <section style={{ display: tab === "tasks" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">TASK ALLOCATION &amp; TIME SLOTS</div>
@@ -1248,8 +1314,8 @@ export default function AdminConsole({
             </section>
           )}
           {/* USER BAN MANAGEMENT (MODULE 4: BAN, UNBAN, REMOVE & AUDIT LOG) */}
-          {tab === "bans" && (
-            <section>
+          {(visitedTabs.bans || tab === "bans") && (
+            <section style={{ display: tab === "bans" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">ACCESS &amp; MODERATION</div>
@@ -1266,8 +1332,8 @@ export default function AdminConsole({
           
 
           {/* SETTINGS */}
-          {tab === "settings" && settings && (
-            <section>
+          {(visitedTabs.settings || tab === "settings") && settings && (
+            <section style={{ display: tab === "settings" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">CONFIGURATION</div>

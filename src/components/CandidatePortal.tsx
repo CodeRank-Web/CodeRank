@@ -78,6 +78,10 @@ export default function CandidatePortal({
     void import("@/components/CandidateQuestionBankPanel");
   }, []);
 
+  const prefetchLiveRoom = useCallback(() => {
+    void import("@/components/LiveRoomPanel");
+  }, []);
+
   const syncMyPoints = useCallback(async () => {
     try {
       const qs = profile.program_id ? `?programId=${encodeURIComponent(profile.program_id)}` : "";
@@ -150,6 +154,8 @@ export default function CandidatePortal({
           <button
             type="button"
             className={tab === "live" ? "active" : ""}
+            onMouseEnter={prefetchLiveRoom}
+            onFocus={prefetchLiveRoom}
             onClick={() => openTab("live")}
           >
             <span className="ico">🎙</span> Live room
