@@ -25,18 +25,18 @@ interface BankQuestion {
   passedTests: number;
 }
 
-interface TestResult {
-  index: number;
-  passed: boolean;
-  hidden: boolean;
-  input: string;
-  expectedOutput: string;
-  actualOutput: string;
+interface ExecutionView {
+  mode: "run" | "submit";
+  correct?: boolean;
+  verdict?: "Correct" | "Incorrect";
+  stdout: string;
   stderr: string;
+  newlyEarnedPoints?: number;
 }
 
 const DEFAULT_TEMPLATES: Record<string, string> = {
-  javascript: "// Read input with readline() or full string INPUT\n// Output with console.log(...)\nconsole.log(INPUT.trim());\n",
+  javascript:
+    "// Read input with readline() or full string INPUT\n// Output with console.log(...)\nconsole.log(INPUT.trim());\n",
   python: "import sys\ndata = sys.stdin.read().strip()\nprint(data)\n",
   cpp: "#include <iostream>\nusing namespace std;\nint main() {\n    // Write your solution here\n    return 0;\n}\n",
   c: "#include <stdio.h>\nint main() {\n    // Write your solution here\n    return 0;\n}\n",
@@ -58,10 +58,8 @@ export default function CandidateQuestionBankPanel() {
   const [customInput, setCustomInput] = useState("");
   const [running, setRunning] = useState<"run" | "submit" | null>(null);
 
-  const [runSummary, setRunSummary] = useState<string | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
-  const [customOutput, setCustomOutput] = useState<{ stdout: string; stderr: string } | null>(null);
-  const [testResults, setTestResults] = useState<TestResult[]>([]);
+  const [execView, setExecView] = useState<ExecutionView | null>(null);
 
   const loadQuestions = useCallback(async () => {
     setLoading(true);
@@ -111,10 +109,8 @@ export default function CandidateQuestionBankPanel() {
     setLanguage(safeLang);
     setCode(q.savedCode || q.starterCode || DEFAULT_TEMPLATES[safeLang]);
     setCustomInput("");
-    setRunSummary(null);
     setRunError(null);
-    setCustomOutput(null);
-    setTestResults([]);
+    setExecView(null);
   }
 
   function handleLanguageChange(nextLang: string) {
@@ -127,10 +123,8 @@ export default function CandidateQuestionBankPanel() {
   async function execute(mode: "run" | "submit") {
     if (!selectedQuestion) return;
     setRunning(mode);
-    setRunSummary(null);
     setRunError(null);
-    setCustomOutput(null);
-    setTestResults([]);
+    setExecView(null);
 
     try {
       const res = await fetch("/api/candidate/questions/run", {
@@ -150,31 +144,22 @@ export default function CandidateQuestionBankPanel() {
         return;
       }
 
-      const earnedText =
-        data.newlyEarnedPoints > 0
-          ? ` (+${data.newlyEarnedPoints} pts added to your leaderboard score!)`
-          : data.solved
-          ? ` (Already earned ${data.awardedPoints} pts)`
-          : "";
-
-      if (
-        data.mode === "custom" ||
-        (data.totalTests === 0 && (data.stdout !== undefined || data.stderr !== undefined))
-      ) {
-        setCustomOutput({ stdout: data.stdout || "", stderr: data.stderr || "" });
-        if (data.solved) {
-          setRunSummary(`Solution saved and marked as solved!${earnedText}`);
-          await loadQuestions();
-        }
+      if (mode === "run") {
+        setExecView({
+          mode: "run",
+          stdout: data.stdout || "",
+          stderr: data.stderr || "",
+        });
       } else {
-        setTestResults(data.results || []);
-        const summary = `${data.passedTests} / ${data.totalTests} test cases passed${
-          data.solved ? ` — Solved!${earnedText}` : ""
-        }`;
-        setRunSummary(summary);
-        if (mode === "submit") {
-          await loadQuestions();
-        }
+        setExecView({
+          mode: "submit",
+          correct: Boolean(data.correct),
+          verdict: data.correct ? "Correct" : "Incorrect",
+          stdout: data.stdout || "",
+          stderr: data.stderr || "",
+          newlyEarnedPoints: Number(data.newlyEarnedPoints ?? 0) || 0,
+        });
+        await loadQuestions();
       }
     } catch {
       setRunError("Network error while running code.");
@@ -216,7 +201,7 @@ export default function CandidateQuestionBankPanel() {
         </div>
       )}
 
-      {/* Top Bar */}
+      {/* Top Filter & Points Bar */}
       <div
         className="panel"
         style={{
@@ -231,7 +216,7 @@ export default function CandidateQuestionBankPanel() {
         <div className="actions" style={{ gap: 8, flexWrap: "wrap" }}>
           <input
             type="search"
-            placeholder="Search questions..."
+            placeholder="Search problems..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{
@@ -291,25 +276,27 @@ export default function CandidateQuestionBankPanel() {
         </div>
       ) : questions.length === 0 ? (
         <div className="panel">
-          <div className="empty">No questions available in your program&apos;s question bank yet.</div>
+          <div className="empty">
+            No questions available in your program&apos;s question bank yet.
+          </div>
         </div>
       ) : (
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "minmax(240px, 310px) minmax(0, 1fr)",
+            gridTemplateColumns: "minmax(230px, 290px) minmax(0, 1fr)",
             gap: 16,
             alignItems: "start",
           }}
         >
-          {/* Left: Read-Only Question List */}
+          {/* Left: Problem List */}
           <div
             className="panel"
             style={{
               padding: 12,
               display: "grid",
               gap: 8,
-              maxHeight: 680,
+              maxHeight: 720,
               overflowY: "auto",
             }}
           >
@@ -364,7 +351,7 @@ export default function CandidateQuestionBankPanel() {
             )}
           </div>
 
-          {/* Right: Read-Only Problem Statement & Code Solver */}
+          {/* Right: LeetCode-style Problem + Editor + Output Console */}
           {selectedQuestion && (
             <div style={{ display: "grid", gap: 14 }}>
               <div className="panel">
@@ -382,7 +369,7 @@ export default function CandidateQuestionBankPanel() {
                   <div className="actions" style={{ gap: 6 }}>
                     <span className="pill">{selectedQuestion.difficulty}</span>
                     <span className="pill">{selectedQuestion.points} pts</span>
-                    <span className="pill">Read-only</span>
+                    <span className="pill">AI Judge</span>
                     {selectedQuestion.solved && (
                       <span
                         className="pill"
@@ -392,7 +379,7 @@ export default function CandidateQuestionBankPanel() {
                           borderColor: "rgba(34, 197, 94, 0.4)",
                         }}
                       >
-                        ✓ Solved (+{selectedQuestion.awardedPoints} pts)
+                        ✓ Solved
                       </span>
                     )}
                   </div>
@@ -429,7 +416,7 @@ export default function CandidateQuestionBankPanel() {
 
                 {selectedQuestion.sampleCases.length > 0 && (
                   <div style={{ display: "grid", gap: 8 }}>
-                    <strong style={{ fontSize: 12, color: "#94a3b8" }}>Sample Test Cases</strong>
+                    <strong style={{ fontSize: 12, color: "#94a3b8" }}>Examples</strong>
                     {selectedQuestion.sampleCases.map((tc, idx) => (
                       <div
                         key={idx}
@@ -466,7 +453,7 @@ export default function CandidateQuestionBankPanel() {
                 )}
               </div>
 
-              {/* Code Editor & Runner */}
+              {/* Code Editor & Output Console */}
               <div className="panel">
                 <div
                   style={{
@@ -495,7 +482,7 @@ export default function CandidateQuestionBankPanel() {
                         fontSize: 13,
                       }}
                     >
-                      <option value="javascript">JavaScript (Node Sandbox)</option>
+                      <option value="javascript">JavaScript (Node)</option>
                       <option value="python">Python 3</option>
                       <option value="cpp">C++ (GCC)</option>
                       <option value="c">C (GCC)</option>
@@ -518,7 +505,7 @@ export default function CandidateQuestionBankPanel() {
                       disabled={running !== null}
                       onClick={() => execute("submit")}
                     >
-                      {running === "submit" ? "Submitting..." : "✓ Submit Solution"}
+                      {running === "submit" ? "Checking with AI..." : "✓ Submit"}
                     </button>
                   </div>
                 </div>
@@ -545,14 +532,16 @@ export default function CandidateQuestionBankPanel() {
                 />
 
                 <div style={{ marginTop: 10 }}>
-                  <label style={{ display: "block", fontSize: 12, color: "#94a3b8", marginBottom: 4 }}>
-                    Custom stdin (optional — used when clicking Run Code)
+                  <label
+                    style={{ display: "block", fontSize: 12, color: "#94a3b8", marginBottom: 4 }}
+                  >
+                    Custom Input (optional — used with Run Code)
                   </label>
                   <textarea
                     rows={2}
                     value={customInput}
                     onChange={(e) => setCustomInput(e.target.value)}
-                    placeholder="Leave blank to run against sample test cases..."
+                    placeholder="Leave blank to use sample input..."
                     style={{
                       width: "100%",
                       background: "#080d18",
@@ -583,83 +572,76 @@ export default function CandidateQuestionBankPanel() {
                   </div>
                 )}
 
-                {runSummary && (
-                  <div
-                    style={{
-                      marginTop: 12,
-                      padding: "10px 12px",
-                      borderRadius: 8,
-                      background: "rgba(34, 197, 94, 0.12)",
-                      border: "1px solid rgba(34, 197, 94, 0.35)",
-                      color: "#86efac",
-                      fontSize: 13,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {runSummary}
-                  </div>
-                )}
-
-                {customOutput && (
-                  <div
-                    style={{
-                      marginTop: 12,
-                      padding: 12,
-                      borderRadius: 8,
-                      background: "#080d18",
-                      border: "1px solid var(--line)",
-                      fontSize: 12,
-                    }}
-                  >
-                    <div className="muted" style={{ marginBottom: 4 }}>
-                      Output:
-                    </div>
-                    <pre style={{ margin: 0, whiteSpace: "pre-wrap" }}>
-                      {customOutput.stdout || "(no stdout)"}
-                    </pre>
-                    {customOutput.stderr && (
-                      <pre style={{ margin: "8px 0 0", color: "#fda4af", whiteSpace: "pre-wrap" }}>
-                        {customOutput.stderr}
-                      </pre>
-                    )}
-                  </div>
-                )}
-
-                {testResults.length > 0 && (
-                  <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
-                    {testResults.map((tr) => (
+                {/* STRICT RESULT PANEL: Verdict (Correct / Incorrect) + Code Output ONLY (No Explanation) */}
+                {execView && (
+                  <div style={{ marginTop: 14, display: "grid", gap: 10 }}>
+                    {execView.mode === "submit" && (
                       <div
-                        key={tr.index}
                         style={{
-                          padding: 10,
-                          borderRadius: 8,
-                          background: "#080d18",
-                          border: tr.passed
-                            ? "1px solid rgba(34, 197, 94, 0.35)"
-                            : "1px solid rgba(244, 63, 94, 0.35)",
-                          fontSize: 12,
+                          padding: "12px 14px",
+                          borderRadius: 10,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: 8,
+                          background: execView.correct
+                            ? "rgba(34, 197, 94, 0.14)"
+                            : "rgba(244, 63, 94, 0.14)",
+                          border: execView.correct
+                            ? "1px solid rgba(34, 197, 94, 0.45)"
+                            : "1px solid rgba(244, 63, 94, 0.45)",
+                          color: execView.correct ? "#86efac" : "#fda4af",
+                          fontWeight: 700,
+                          fontSize: 15,
                         }}
                       >
-                        <div style={{ fontWeight: 700, color: tr.passed ? "#86efac" : "#fda4af" }}>
-                          Test #{tr.index}: {tr.passed ? "Passed" : "Failed"}
-                        </div>
-                        {!tr.hidden && (
-                          <div style={{ marginTop: 6, display: "grid", gap: 4 }}>
-                            <div>
-                              <span className="muted">Expected:</span> <code>{tr.expectedOutput}</code>
-                            </div>
-                            <div>
-                              <span className="muted">Actual:</span> <code>{tr.actualOutput}</code>
-                            </div>
-                          </div>
-                        )}
-                        {tr.stderr && (
-                          <pre style={{ margin: "6px 0 0", color: "#fda4af", whiteSpace: "pre-wrap" }}>
-                            {tr.stderr}
-                          </pre>
+                        <span>{execView.correct ? "✓ Correct" : "✕ Incorrect"}</span>
+                        {execView.correct && (execView.newlyEarnedPoints ?? 0) > 0 && (
+                          <span className="pill" style={{ color: "#86efac" }}>
+                            +{execView.newlyEarnedPoints} pts
+                          </span>
                         )}
                       </div>
-                    ))}
+                    )}
+
+                    <div
+                      style={{
+                        padding: 12,
+                        borderRadius: 10,
+                        background: "#080d18",
+                        border: "1px solid var(--line)",
+                        fontSize: 12,
+                      }}
+                    >
+                      <div className="muted" style={{ marginBottom: 6, fontWeight: 600 }}>
+                        Your Code Output
+                      </div>
+                      <pre
+                        style={{
+                          margin: 0,
+                          whiteSpace: "pre-wrap",
+                          color: "#e6edf7",
+                          fontFamily:
+                            "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                        }}
+                      >
+                        {execView.stdout || (execView.stderr ? "" : "(no output)")}
+                      </pre>
+                      {execView.stderr && (
+                        <pre
+                          style={{
+                            margin: execView.stdout ? "8px 0 0" : 0,
+                            whiteSpace: "pre-wrap",
+                            color: "#fda4af",
+                            fontFamily:
+                              "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                          }}
+                        >
+                          {execView.stderr}
+                        </pre>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

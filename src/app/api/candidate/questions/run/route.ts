@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import vm from "node:vm";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
 import { getQuestionDifficultyPoints } from "@/lib/questionPoints";
+import { evaluateSubmissionWithAI } from "@/lib/aiEvaluator";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
@@ -199,33 +200,90 @@ export async function POST(request: Request) {
     );
   }
 
-  const difficultyPoints = getQuestionDifficultyPoints(qObj.difficulty ?? qObj.level);
-
-  // Custom input quick run
-  if (mode === "run" && typeof body.customInput === "string" && body.customInput.length > 0) {
-    const exec = await executeCode(language, code, body.customInput);
-    return NextResponse.json({
-      mode: "custom",
-      stdout: exec.stdout,
-      stderr: exec.stderr,
-      passedTests: 0,
-      totalTests: 0,
-      solved: false,
-      awardedPoints: 0,
-      newlyEarnedPoints: 0,
-      results: [],
-    });
-  }
-
   const allCases = parseTestCases(qObj.test_cases ?? qObj.testCases ?? qObj.tests);
   const sampleInput = String(qObj.sample_input ?? qObj.sampleInput ?? "");
   const sampleOutput = String(qObj.sample_output ?? qObj.sampleOutput ?? "");
-
   if (allCases.length === 0 && (sampleInput || sampleOutput)) {
     allCases.push({ input: sampleInput, expectedOutput: sampleOutput, isHidden: false });
   }
 
-  // Load existing solution so we never revoke already-earned points
+  // MODE 1: Quick "Run Code" — only returns the program's output (no verdict/explanation)
+  if (mode === "run") {
+    const stdinToUse =
+      typeof body.customInput === "string" && body.customInput.length > 0
+        ? body.customInput
+        : allCases[0]?.input ?? "";
+
+    const exec = await executeCode(language, code, stdinToUse);
+    return NextResponse.json({
+      mode: "run",
+      stdout: exec.stdout,
+      stderr: exec.stderr,
+    });
+  }
+
+  // MODE 2: LeetCode-style "Submit Solution" — Execute + AI Scan (Question & Answer)
+  let passedCount = 0;
+  const totalTests = allCases.length;
+  const capturedOutputs: string[] = [];
+  const capturedErrors: string[] = [];
+
+  if (totalTests === 0) {
+    const exec = await executeCode(language, code, "");
+    if (exec.stdout) capturedOutputs.push(exec.stdout);
+    if (exec.stderr) capturedErrors.push(exec.stderr);
+  } else {
+    for (let i = 0; i < allCases.length; i += 1) {
+      const tc = allCases[i];
+      const exec = await executeCode(language, code, tc.input);
+      const passed = !exec.stderr && normalizeOut(exec.stdout) === normalizeOut(tc.expectedOutput);
+      if (passed) passedCount += 1;
+
+      if (!tc.isHidden) {
+        if (allCases.filter((c) => !c.isHidden).length > 1) {
+          capturedOutputs.push(`[Case ${i + 1}] ${exec.stdout || "(no output)"}`);
+        } else {
+          capturedOutputs.push(exec.stdout || "");
+        }
+      }
+      if (exec.stderr) {
+        capturedErrors.push(exec.stderr);
+      }
+    }
+    // If all test cases were hidden, still show output from first run
+    if (capturedOutputs.length === 0) {
+      const firstExec = await executeCode(language, code, allCases[0].input);
+      capturedOutputs.push(firstExec.stdout || "");
+      if (firstExec.stderr && capturedErrors.length === 0) {
+        capturedErrors.push(firstExec.stderr);
+      }
+    }
+  }
+
+  const combinedStdout = capturedOutputs.join("\n").trim();
+  const combinedStderr = Array.from(new Set(capturedErrors)).join("\n").trim();
+
+  // AI scans Question + Code + Output
+  const aiResult = await evaluateSubmissionWithAI({
+    questionId,
+    questionTitle: String(qObj.title ?? qObj.name ?? "Untitled Question"),
+    questionDescription: String(
+      qObj.description ?? qObj.prompt ?? qObj.statement ?? qObj.body ?? ""
+    ),
+    constraints: String(qObj.constraints ?? ""),
+    sampleCases: allCases
+      .filter((c) => !c.isHidden)
+      .map((c) => ({ input: c.input, expectedOutput: c.expectedOutput })),
+    language,
+    code,
+    programStdout: combinedStdout,
+    programStderr: combinedStderr,
+    passedTests: passedCount,
+    totalTests,
+  });
+
+  const difficultyPoints = getQuestionDifficultyPoints(qObj.difficulty ?? qObj.level);
+
   const { data: existing } = await admin
     .from("question_solutions")
     .select("solved, awarded_points")
@@ -236,105 +294,61 @@ export async function POST(request: Request) {
   const previouslySolved = Boolean(existing?.solved);
   const previousPoints = Number(existing?.awarded_points ?? 0) || 0;
 
-  if (allCases.length === 0) {
-    const exec = await executeCode(language, code, "");
-    const solvedNow = mode === "submit" && !exec.stderr;
-    const finalSolved = previouslySolved || solvedNow;
-    const finalPoints = finalSolved ? Math.max(previousPoints, difficultyPoints) : 0;
-    const newlyEarnedPoints = solvedNow && !previouslySolved ? difficultyPoints : 0;
-
-    if (mode === "submit") {
-      await admin.from("question_solutions").upsert(
-        {
-          question_id: questionId,
-          candidate_id: auth.profile.id,
-          language,
-          code,
-          passed_tests: solvedNow ? 1 : 0,
-          total_tests: 1,
-          solved: finalSolved,
-          awarded_points: finalPoints,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "question_id,candidate_id" }
-      );
-    }
-
-    return NextResponse.json({
-      mode,
-      stdout: exec.stdout,
-      stderr: exec.stderr,
-      passedTests: solvedNow ? 1 : 0,
-      totalTests: 0,
-      solved: solvedNow,
-      awardedPoints: finalPoints,
-      newlyEarnedPoints,
-      results: [],
-    });
-  }
-
-  const casesToRun =
-    mode === "submit" ? allCases : allCases.filter((c) => !c.isHidden).slice(0, 5);
-  const effectiveCases = casesToRun.length > 0 ? casesToRun : allCases.slice(0, 3);
-
-  const results: Array<{
-    index: number;
-    passed: boolean;
-    hidden: boolean;
-    input: string;
-    expectedOutput: string;
-    actualOutput: string;
-    stderr: string;
-  }> = [];
-
-  let passedCount = 0;
-
-  for (let i = 0; i < effectiveCases.length; i += 1) {
-    const tc = effectiveCases[i];
-    const exec = await executeCode(language, code, tc.input);
-    const passed = !exec.stderr && normalizeOut(exec.stdout) === normalizeOut(tc.expectedOutput);
-    if (passed) passedCount += 1;
-
-    results.push({
-      index: i + 1,
-      passed,
-      hidden: Boolean(tc.isHidden),
-      input: tc.isHidden ? "(Hidden test case)" : tc.input,
-      expectedOutput: tc.isHidden ? "(Hidden)" : tc.expectedOutput,
-      actualOutput: tc.isHidden ? (passed ? "Passed" : "Wrong Answer") : exec.stdout,
-      stderr: exec.stderr,
-    });
-  }
-
-  const solvedNow = mode === "submit" && passedCount === effectiveCases.length;
+  const solvedNow = aiResult.isCorrect;
   const finalSolved = previouslySolved || solvedNow;
   const finalPoints = finalSolved ? Math.max(previousPoints, difficultyPoints) : 0;
   const newlyEarnedPoints = solvedNow && !previouslySolved ? difficultyPoints : 0;
 
-  if (mode === "submit") {
-    await admin.from("question_solutions").upsert(
-      {
-        question_id: questionId,
-        candidate_id: auth.profile.id,
-        language,
-        code,
-        passed_tests: passedCount,
-        total_tests: effectiveCases.length,
-        solved: finalSolved,
-        awarded_points: finalPoints,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "question_id,candidate_id" }
-    );
-  }
+  // Save latest state on question_solutions (preserves earned points on leaderboard)
+  await admin.from("question_solutions").upsert(
+    {
+      question_id: questionId,
+      candidate_id: auth.profile.id,
+      language,
+      code,
+      passed_tests: passedCount,
+      total_tests: totalTests,
+      solved: finalSolved,
+      awarded_points: finalPoints,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "question_id,candidate_id" }
+  );
 
+  // Record permanent log entry for Admin Submissions window
+  await admin
+    .from("question_submission_logs")
+    .insert({
+      question_id: questionId,
+      candidate_id: auth.profile.id,
+      program_id: auth.profile.program_id || qProg || null,
+      language,
+      code,
+      code_hash: aiResult.codeHash,
+      stdout: combinedStdout,
+      stderr: combinedStderr,
+      passed_tests: passedCount,
+      total_tests: totalTests,
+      is_correct: solvedNow,
+      verdict: aiResult.verdict,
+      ai_provider: aiResult.provider,
+      ai_quality_score: aiResult.qualityScore,
+      ai_analysis: aiResult.adminAnalysis,
+      ai_cached: aiResult.cached,
+      awarded_points: solvedNow ? difficultyPoints : 0,
+    })
+    .then(() => {})
+    .catch(() => {});
+
+  // STRICT CANDIDATE RESPONSE: Only Correct/Incorrect + their code's output.
+  // NO AI explanation, NO hints, NO adminAnalysis leaked to candidate.
   return NextResponse.json({
-    mode,
-    passedTests: passedCount,
-    totalTests: effectiveCases.length,
-    solved: solvedNow,
+    mode: "submit",
+    correct: solvedNow,
+    verdict: aiResult.verdict,
+    stdout: combinedStdout,
+    stderr: combinedStderr,
     awardedPoints: finalPoints,
     newlyEarnedPoints,
-    results,
   });
 }

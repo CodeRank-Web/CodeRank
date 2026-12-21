@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import LiveRoomPanel from "@/components/LiveRoomPanel";
+import AdminCodeSubmissionsPanel from "@/components/AdminCodeSubmissionsPanel";
 import AdminSubmissionsPointsPanel from "@/components/AdminSubmissionsPointsPanel";
 import BanManagementPanel from "@/components/BanManagementPanel";
 import AdminTaskManagerPanel from "@/components/AdminTaskManagerPanel";
@@ -1309,8 +1310,13 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                   <p className="sub">Inspect test verdicts, source code, and Gemini AI code quality feedback.</p>
                 </div>
               </div>
-
-              <div className="panel">
+              <AdminCodeSubmissionsPanel defaultProgramId={activeProgramId} />
+              <details style={{ marginTop: 18 }}>
+                <summary className="muted" style={{ cursor: "pointer", fontSize: 12 }}>
+                  Archived legacy assessment submissions
+                </summary>
+                <div style={{ marginTop: 10 }}>
+                  <div className="panel">
                 <div className="table-wrap">
                   <table>
                     <thead>
@@ -1344,6 +1350,8 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                   </table>
                 </div>
               </div>
+                </div>
+              </details>
             </section>
           )}
 
