@@ -405,8 +405,7 @@ export async function evaluateSubmissionWithAI(input: AIEvalInput): Promise<AIEv
         },
         { onConflict: "cache_key" }
       )
-      .then(() => {})
-      .catch(() => {});
+      .then(() => {}, () => {});
   }
 
   return {

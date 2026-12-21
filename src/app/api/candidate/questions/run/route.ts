@@ -337,8 +337,7 @@ export async function POST(request: Request) {
       ai_cached: aiResult.cached,
       awarded_points: solvedNow ? difficultyPoints : 0,
     })
-    .then(() => {})
-    .catch(() => {});
+    .then(() => {}, () => {});
 
   // STRICT CANDIDATE RESPONSE: Only Correct/Incorrect + their code's output.
   // NO AI explanation, NO hints, NO adminAnalysis leaked to candidate.
