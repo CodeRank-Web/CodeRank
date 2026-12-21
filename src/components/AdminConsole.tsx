@@ -104,7 +104,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   const [qTitle, setQTitle] = useState("");
   const [qDifficulty, setQDifficulty] = useState<"Easy" | "Medium" | "Hard">("Medium");
   const [qStatement, setQStatement] = useState("");
-  const [qLanguages, setQLanguages] = useState<string[]>(["C", "C++", "Python", "Java"]);
+  const [qLanguages, setQLanguages] = useState<string[]>(["All"]);
   const [qPoints, setQPoints] = useState(10);
   const [qSampleIn, setQSampleIn] = useState("");
   const [qSampleOut, setQSampleOut] = useState("");
@@ -1047,7 +1047,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                   <div className="field">
                     <label>Allowed languages</label>
                     <div className="actions">
-                      {["C", "C++", "Python", "Java"].map((lang) => (
+                      {["All", "JavaScript", "TypeScript", "Python", "C++", "C", "Java", "C#", "Go", "Rust", "Kotlin", "Swift", "Dart", "PHP", "Ruby", "Scala", "R", "Perl", "Lua", "Bash", "SQL", "Haskell", "Elixir", "Erlang", "Clojure", "OCaml", "F#", "Groovy", "Zig", "Nim", "Crystal", "D", "Julia", "Pascal", "Fortran", "Lisp", "Prolog", "COBOL", "Objective-C", "Visual Basic.NET", "Assembly"].map((lang) => (
                         <label className="checkbox-pill" key={lang}>
                           <input
                             type="checkbox"
@@ -1586,7 +1586,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                 <h3>Supported programming languages</h3>
                 <p className="hint">Executed via OnlineCompiler.io isolated gVisor sandboxes.</p>
                 <div className="actions">
-                  {["C", "C++", "Python", "Java"].map((lang) => (
+                  {["All", "JavaScript", "TypeScript", "Python", "C++", "C", "Java", "C#", "Go", "Rust", "Kotlin", "Swift", "Dart", "PHP", "Ruby", "Scala", "R", "Perl", "Lua", "Bash", "SQL", "Haskell", "Elixir", "Erlang", "Clojure", "OCaml", "F#", "Groovy", "Zig", "Nim", "Crystal", "D", "Julia", "Pascal", "Fortran", "Lisp", "Prolog", "COBOL", "Objective-C", "Visual Basic.NET", "Assembly"].map((lang) => (
                     <label className="checkbox-pill" key={lang}>
                       <input
                         type="checkbox"

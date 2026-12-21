@@ -1,6 +1,12 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
+import {
+  SUPPORTED_LANGUAGES,
+  getDefaultTemplate,
+  isAnyDefaultTemplate,
+  normalizeLanguageId,
+} from "@/lib/languages";
 
 interface SampleCase {
   input: string;
@@ -34,14 +40,8 @@ interface ExecutionView {
   newlyEarnedPoints?: number;
 }
 
-const DEFAULT_TEMPLATES: Record<string, string> = {
-  javascript:
-    "// Read input with readline() or full string INPUT\n// Output with console.log(...)\nconsole.log(INPUT.trim());\n",
-  python: "import sys\ndata = sys.stdin.read().strip()\nprint(data)\n",
-  cpp: "#include <iostream>\nusing namespace std;\nint main() {\n    // Write your solution here\n    return 0;\n}\n",
-  c: "#include <stdio.h>\nint main() {\n    // Write your solution here\n    return 0;\n}\n",
-  java: "import java.util.*;\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n    }\n}\n",
-};
+const POPULAR_LANGS = SUPPORTED_LANGUAGES.filter((l) => l.group === "popular");
+const OTHER_LANGS = SUPPORTED_LANGUAGES.filter((l) => l.group === "other");
 
 export default function CandidateQuestionBankPanel() {
   const [questions, setQuestions] = useState<BankQuestion[]>([]);
@@ -54,7 +54,7 @@ export default function CandidateQuestionBankPanel() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const [language, setLanguage] = useState("javascript");
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(() => getDefaultTemplate("javascript"));
   const [customInput, setCustomInput] = useState("");
   const [running, setRunning] = useState<"run" | "submit" | null>(null);
 
@@ -77,14 +77,9 @@ export default function CandidateQuestionBankPanel() {
       if (list.length > 0 && !selectedId) {
         const first = list[0];
         setSelectedId(first.id);
-        const initLang = (first.savedLanguage || first.language || "javascript").toLowerCase();
-        setLanguage(initLang in DEFAULT_TEMPLATES ? initLang : "javascript");
-        setCode(
-          first.savedCode ||
-            first.starterCode ||
-            DEFAULT_TEMPLATES[initLang] ||
-            DEFAULT_TEMPLATES.javascript
-        );
+        const initLang = normalizeLanguageId(first.savedLanguage || first.language || "javascript");
+        setLanguage(initLang);
+        setCode(first.savedCode || first.starterCode || getDefaultTemplate(initLang));
       }
     } catch {
       setErrorMsg("Network error while loading question bank.");
@@ -104,10 +99,9 @@ export default function CandidateQuestionBankPanel() {
 
   function selectQuestion(q: BankQuestion) {
     setSelectedId(q.id);
-    const lang = (q.savedLanguage || q.language || "javascript").toLowerCase();
-    const safeLang = lang in DEFAULT_TEMPLATES ? lang : "javascript";
-    setLanguage(safeLang);
-    setCode(q.savedCode || q.starterCode || DEFAULT_TEMPLATES[safeLang]);
+    const lang = normalizeLanguageId(q.savedLanguage || q.language || "javascript");
+    setLanguage(lang);
+    setCode(q.savedCode || q.starterCode || getDefaultTemplate(lang));
     setCustomInput("");
     setRunError(null);
     setExecView(null);
@@ -115,8 +109,8 @@ export default function CandidateQuestionBankPanel() {
 
   function handleLanguageChange(nextLang: string) {
     setLanguage(nextLang);
-    if (!code.trim() || Object.values(DEFAULT_TEMPLATES).includes(code)) {
-      setCode(DEFAULT_TEMPLATES[nextLang] || "");
+    if (isAnyDefaultTemplate(code)) {
+      setCode(getDefaultTemplate(nextLang));
     }
   }
 
@@ -250,6 +244,7 @@ export default function CandidateQuestionBankPanel() {
         </div>
 
         <div className="actions" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span className="pill">{SUPPORTED_LANGUAGES.length} Languages</span>
           <span className="pill">
             Solved: {solvedCount} / {questions.length}
           </span>
@@ -351,7 +346,7 @@ export default function CandidateQuestionBankPanel() {
             )}
           </div>
 
-          {/* Right: LeetCode-style Problem + Editor + Output Console */}
+          {/* Right: LeetCode-style Problem + Multi-Language Editor + Output Console */}
           {selectedQuestion && (
             <div style={{ display: "grid", gap: 14 }}>
               <div className="panel">
@@ -465,7 +460,7 @@ export default function CandidateQuestionBankPanel() {
                     marginBottom: 10,
                   }}
                 >
-                  <div className="actions" style={{ gap: 8, alignItems: "center" }}>
+                  <div className="actions" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <label htmlFor="qb-lang" style={{ fontSize: 12, color: "#94a3b8" }}>
                       Language:
                     </label>
@@ -480,14 +475,33 @@ export default function CandidateQuestionBankPanel() {
                         borderRadius: 8,
                         padding: "6px 10px",
                         fontSize: 13,
+                        minWidth: 200,
                       }}
                     >
-                      <option value="javascript">JavaScript (Node)</option>
-                      <option value="python">Python 3</option>
-                      <option value="cpp">C++ (GCC)</option>
-                      <option value="c">C (GCC)</option>
-                      <option value="java">Java</option>
+                      <optgroup label="Popular Languages">
+                        {POPULAR_LANGS.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="More Languages">
+                        {OTHER_LANGS.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.label}
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
+
+                    <button
+                      type="button"
+                      className="btn secondary small"
+                      onClick={() => setCode(getDefaultTemplate(language))}
+                      title="Reset editor to language starter template"
+                    >
+                      Reset Template
+                    </button>
                   </div>
 
                   <div className="actions" style={{ gap: 8 }}>

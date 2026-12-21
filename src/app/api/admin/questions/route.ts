@@ -87,7 +87,7 @@ export async function POST(request: Request) {
       allowed_languages:
         body.allowed_languages && body.allowed_languages.length > 0
           ? body.allowed_languages
-          : ["C", "C++", "Python", "Java"],
+          : ["All"],
       points: Math.max(1, Number(body.points) || 10),
       sample_input: body.sample_input ?? "",
       sample_output: body.sample_output ?? "",
