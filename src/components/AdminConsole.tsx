@@ -118,6 +118,7 @@ export default function AdminConsole({
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [leaderboard, setLeaderboard] = useState<Profile[]>(initialData?.leaderboard ?? []);
   const [settings, setSettings] = useState<PlatformSettings | null>(initialData?.settings ?? null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
 
   // Manual Question Form state
   const [qTitle, setQTitle] = useState("");
@@ -140,12 +141,12 @@ export default function AdminConsole({
     try {
       const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
       const [progR, ovR, candR, qR, lbR, setR] = await Promise.all([
-        fetch("/api/admin/programs"),
-        fetch(`/api/admin/overview${qs}`),
-        fetch(`/api/admin/candidates${qs}`),
-        fetch(`/api/admin/questions${qs}`),
-        fetch(`/api/leaderboard${qs}`),
-        fetch("/api/admin/settings"),
+        fetch("/api/admin/programs", { cache: "no-store" }),
+        fetch(`/api/admin/overview${qs}`, { cache: "no-store" }),
+        fetch(`/api/admin/candidates${qs}`, { cache: "no-store" }),
+        fetch(`/api/admin/questions${qs}`, { cache: "no-store" }),
+        fetch(`/api/leaderboard${qs}`, { cache: "no-store" }),
+        fetch("/api/admin/settings", { cache: "no-store" }),
       ]);
       if (progR.ok) {
         const progList: Program[] = (await progR.json()).programs ?? [];
@@ -194,15 +195,24 @@ export default function AdminConsole({
       return;
     }
 
-    const res = await fetch(`/api/admin/candidates/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    const data = await res.json();
-    if (!res.ok) return notify(data.error || "Update failed", true);
-    notify("Member updated.");
-    refreshAll();
+    const actionKey = `cand:${id}`;
+    if (busyAction === actionKey) return;
+    setBusyAction(actionKey);
+    try {
+      const res = await fetch(`/api/admin/candidates/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (!res.ok) return notify(data.error || "Update failed", true);
+      notify("Member updated.");
+      await refreshAll();
+    } catch {
+      notify("Network error while updating member.", true);
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function handleConfirmProgramAction() {
@@ -215,35 +225,51 @@ export default function AdminConsole({
       mode === "approve"
         ? { status: "approved", program_id: modalProgramId }
         : { role: "candidate", program_id: modalProgramId };
-    const res = await fetch(`/api/admin/candidates/${candidate.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) return notify(data.error || "Update failed", true);
-    setProgramActionModal(null);
-    notify(
-      mode === "approve"
-        ? `${candidate.full_name} approved and assigned to program.`
-        : `${candidate.full_name} set to candidate and assigned to program.`
-    );
-    refreshAll();
+    if (busyAction === "modal-program") return;
+    setBusyAction("modal-program");
+    try {
+      const res = await fetch(`/api/admin/candidates/${candidate.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) return notify(data.error || "Update failed", true);
+      setProgramActionModal(null);
+      notify(
+        mode === "approve"
+          ? `${candidate.full_name} approved and assigned to program.`
+          : `${candidate.full_name} set to candidate and assigned to program.`
+      );
+      await refreshAll();
+    } catch {
+      notify("Network error while updating member.", true);
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function handleCreateProgram() {
     if (!newProgName.trim()) return notify("Enter a program name.", true);
-    const res = await fetch("/api/admin/programs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newProgName, description: newProgDesc }),
-    });
-    const data = await res.json();
-    if (!res.ok) return notify(data.error || "Could not create program", true);
-    setNewProgName("");
-    setNewProgDesc("");
-    notify(`Program "${data.program.name}" created.`);
-    refreshAll();
+    if (busyAction === "create-program") return;
+    setBusyAction("create-program");
+    try {
+      const res = await fetch("/api/admin/programs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newProgName, description: newProgDesc }),
+      });
+      const data = await res.json();
+      if (!res.ok) return notify(data.error || "Could not create program", true);
+      setNewProgName("");
+      setNewProgDesc("");
+      notify(`Program "${data.program.name}" created.`);
+      await refreshAll();
+    } catch {
+      notify("Network error while creating program.", true);
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function handleDeleteProgram(id: string, name: string) {
@@ -254,12 +280,21 @@ export default function AdminConsole({
     ) {
       return;
     }
-    const res = await fetch(`/api/admin/programs/${id}`, { method: "DELETE" });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) return notify(data.error || "Could not delete program", true);
-    if (activeProgramId === id) setActiveProgramId("");
-    notify(`Program "${name}" deleted.`);
-    refreshAll();
+    const actionKey = `del-prog:${id}`;
+    if (busyAction === actionKey) return;
+    setBusyAction(actionKey);
+    try {
+      const res = await fetch(`/api/admin/programs/${id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return notify(data.error || "Could not delete program", true);
+      if (activeProgramId === id) setActiveProgramId("");
+      notify(`Program "${name}" deleted.`);
+      await refreshAll();
+    } catch {
+      notify("Network error while deleting program.", true);
+    } finally {
+      setBusyAction(null);
+    }
   }
 
 
@@ -289,38 +324,55 @@ export default function AdminConsole({
 
     const targetProgramId = activeProgramId || programs[0]?.id;
     if (!targetProgramId) return notify("Create a program first.", true);
-    const res = await fetch("/api/admin/questions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        program_id: targetProgramId,
-        title: qTitle,
-        difficulty: qDifficulty,
-        statement: qStatement,
-        allowed_languages: qLanguages,
-        points: qPoints,
-        sample_input: qSampleIn,
-        sample_output: qSampleOut,
-        test_cases: compiledCases,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) return notify(data.error || "Could not save question", true);
+    if (busyAction === "create-question") return;
+    setBusyAction("create-question");
+    try {
+      const res = await fetch("/api/admin/questions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          program_id: targetProgramId,
+          title: qTitle,
+          difficulty: qDifficulty,
+          statement: qStatement,
+          allowed_languages: qLanguages,
+          points: qPoints,
+          sample_input: qSampleIn,
+          sample_output: qSampleOut,
+          test_cases: compiledCases,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return notify(data.error || "Could not save question", true);
 
-    setQTitle("");
-    setQStatement("");
-    setQSampleIn("");
-    setQSampleOut("");
-    setQTestCases([{ stdin: "", expected_stdout: "", weight: 2, is_hidden: true }]);
-    notify("Question saved to database.");
-    refreshAll();
+      setQTitle("");
+      setQStatement("");
+      setQSampleIn("");
+      setQSampleOut("");
+      setQTestCases([{ stdin: "", expected_stdout: "", weight: 2, is_hidden: true }]);
+      notify("Question saved to database.");
+      await refreshAll();
+    } catch {
+      notify("Network error while saving question.", true);
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function handleDeleteQuestion(id: string) {
-    const res = await fetch(`/api/admin/questions/${id}`, { method: "DELETE" });
-    if (!res.ok) return notify("Could not delete question", true);
-    notify("Question deleted.");
-    refreshAll();
+    const actionKey = `del-q:${id}`;
+    if (busyAction === actionKey) return;
+    setBusyAction(actionKey);
+    try {
+      const res = await fetch(`/api/admin/questions/${id}`, { method: "DELETE" });
+      if (!res.ok) return notify("Could not delete question", true);
+      notify("Question deleted.");
+      await refreshAll();
+    } catch {
+      notify("Network error while deleting question.", true);
+    } finally {
+      setBusyAction(null);
+    }
   }
 
 
@@ -330,15 +382,23 @@ export default function AdminConsole({
 
   async function handleSaveSettings() {
     if (!settings) return;
-    const res = await fetch("/api/admin/settings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(settings),
-    });
-    const data = await res.json();
-    if (!res.ok) return notify(data.error || "Could not save settings", true);
-    notify("Platform settings saved.");
-    refreshAll();
+    if (busyAction === "save-settings") return;
+    setBusyAction("save-settings");
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(settings),
+      });
+      const data = await res.json();
+      if (!res.ok) return notify(data.error || "Could not save settings", true);
+      notify("Platform settings saved.");
+      await refreshAll();
+    } catch {
+      notify("Network error while saving settings.", true);
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   const pendingCandidates = candidates.filter((c) => c.status === "pending");
@@ -541,9 +601,7 @@ export default function AdminConsole({
                                 <button
                                   className="btn success small"
                                   onClick={() => updateCandidate(c.id, { status: "approved" })}
-                                >
-                                  Approve
-                                </button>
+                                 type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Approving..." : "Approve"}</button>
                               ) : (
                                 <span className="muted">—</span>
                               )}
@@ -663,12 +721,8 @@ export default function AdminConsole({
                           <td><span className="status pending">PENDING</span></td>
                           <td>
                             <div className="actions">
-                              <button className="btn success small" onClick={() => updateCandidate(c.id, { status: "approved" })}>
-                                Approve
-                              </button>
-                              <button className="btn danger small" onClick={() => updateCandidate(c.id, { status: "rejected" })}>
-                                Reject
-                              </button>
+                              <button className="btn success small" onClick={() => updateCandidate(c.id, { status: "approved" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Approving..." : "Approve"}</button>
+                              <button className="btn danger small" onClick={() => updateCandidate(c.id, { status: "rejected" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Updating..." : "Reject"}</button>
                             </div>
                           </td>
                         </tr>
@@ -731,19 +785,13 @@ export default function AdminConsole({
                           <td>
                             <div className="actions">
                               {isSuperAdmin && c.role === "candidate" && (
-                                <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "admin" })}>
-                                  Make admin
-                                </button>
+                                <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "admin" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Make admin"}</button>
                               )}
                               {isSuperAdmin && c.role === "admin" && c.id !== adminProfile.id && (
-                                <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "candidate" })}>
-                                  Set candidate
-                                </button>
+                                <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "candidate" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Set candidate"}</button>
                               )}
                               {c.id !== adminProfile.id && c.role !== "superadmin" && (
-                                <button className="btn danger small" onClick={() => updateCandidate(c.id, { status: "rejected" })}>
-                                  Revoke
-                                </button>
+                                <button className="btn danger small" onClick={() => updateCandidate(c.id, { status: "rejected" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Revoke"}</button>
                               )}
                             </div>
                           </td>
@@ -894,7 +942,7 @@ export default function AdminConsole({
                   </div>
                 </div>
                 <div style={{ marginTop: 14 }}>
-                  <button className="btn" onClick={handleCreateQuestion}>Save question</button>
+                  <button className="btn" onClick={handleCreateQuestion} type="button" disabled={busyAction === "create-question"}>{busyAction === "create-question" ? "Saving..." : "Save question"}</button>
                 </div>
               </div>
 
@@ -926,9 +974,7 @@ export default function AdminConsole({
                               <button
                                 className="btn danger small"
                                 onClick={() => handleDeleteQuestion(q.id)}
-                              >
-                                Delete
-                              </button>
+                               type="button" disabled={busyAction === `del-q:${q.id}`}>{busyAction === `del-q:${q.id}` ? "Deleting..." : "Delete"}</button>
                             </div>
                           </td>
                         </tr>
@@ -1013,9 +1059,7 @@ export default function AdminConsole({
                     </div>
                   </div>
                   <div style={{ marginTop: 12 }}>
-                    <button className="btn" onClick={handleCreateProgram}>
-                      ＋ Create program
-                    </button>
+                    <button className="btn" onClick={handleCreateProgram} type="button" disabled={busyAction === "create-program"}>{busyAction === "create-program" ? "Creating..." : "＋ Create program"}</button>
                   </div>
                 </div>
               )}
@@ -1049,9 +1093,7 @@ export default function AdminConsole({
                           <button
                             className="btn danger small"
                             onClick={() => handleDeleteProgram(p.id, p.name)}
-                          >
-                            Delete
-                          </button>
+                           type="button" disabled={busyAction === `del-prog:${p.id}`}>{busyAction === `del-prog:${p.id}` ? "Deleting..." : "Delete"}</button>
                         )}
                       </div>
                     </div>
@@ -1233,7 +1275,7 @@ export default function AdminConsole({
                   </div>
                 </div>
                 <div style={{ marginTop: 14 }}>
-                  <button className="btn" onClick={handleSaveSettings}>Save policy</button>
+                  <button className="btn" onClick={handleSaveSettings} type="button" disabled={busyAction === "save-settings"}>{busyAction === "save-settings" ? "Saving..." : "Save policy"}</button>
                 </div>
               </div>
             </section>
@@ -1275,9 +1317,7 @@ export default function AdminConsole({
               </div>
             </div>
             <div className="actions" style={{ marginTop: 18 }}>
-              <button className="btn success" onClick={handleConfirmProgramAction}>
-                {programActionModal.mode === "approve" ? "Approve & assign" : "Confirm demotion"}
-              </button>
+              <button className="btn success" onClick={handleConfirmProgramAction} type="button" disabled={busyAction === "modal-program"}>{busyAction === "modal-program" ? "Saving..." : (programActionModal.mode === "approve" ? "Approve & assign" : "Confirm demotion")}</button>
               <button className="btn secondary" onClick={() => setProgramActionModal(null)}>
                 Cancel
               </button>
