@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import dynamic from "next/dynamic";
@@ -34,7 +34,7 @@ type AdminTab =
   | "bans"
   | "settings";
 
-interface OverviewData {
+export interface OverviewData {
   stats: {
     totalCandidates: number;
     pendingApprovals: number;
@@ -79,13 +79,28 @@ function fmtDate(iso: string) {
 }
 
 
-export default function AdminConsole({ adminProfile }: { adminProfile: Profile }) {
+export interface AdminInitialData {
+  programs: Program[];
+  overview: OverviewData | null;
+  candidates: Profile[];
+  questions: Question[];
+  leaderboard: Profile[];
+  settings: PlatformSettings | null;
+}
+
+export default function AdminConsole({
+  adminProfile,
+  initialData,
+}: {
+  adminProfile: Profile;
+  initialData?: AdminInitialData;
+}) {
   const [tab, setTab] = useState<AdminTab>("overview");
   const [toastMsg, setToastMsg] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const isSuperAdmin = adminProfile.role === "superadmin";
 
-  const [programs, setPrograms] = useState<Program[]>([]);
+  const [programs, setPrograms] = useState<Program[]>(initialData?.programs ?? []);
   const [activeProgramId, setActiveProgramId] = useState<string>("");
   const [newProgName, setNewProgName] = useState("");
   const [newProgDesc, setNewProgDesc] = useState("");
@@ -97,12 +112,12 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   } | null>(null);
   const [modalProgramId, setModalProgramId] = useState("");
 
-  const [overview, setOverview] = useState<OverviewData | null>(null);
-  const [candidates, setCandidates] = useState<Profile[]>([]);
-  const [questions, setQuestions] = useState<Question[]>([]);
+  const [overview, setOverview] = useState<OverviewData | null>(initialData?.overview ?? null);
+  const [candidates, setCandidates] = useState<Profile[]>(initialData?.candidates ?? []);
+  const [questions, setQuestions] = useState<Question[]>(initialData?.questions ?? []);
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
-  const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
-  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [leaderboard, setLeaderboard] = useState<Profile[]>(initialData?.leaderboard ?? []);
+  const [settings, setSettings] = useState<PlatformSettings | null>(initialData?.settings ?? null);
 
   // Manual Question Form state
   const [qTitle, setQTitle] = useState("");
@@ -146,7 +161,13 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     }
   }, [activeProgramId, notify]);
 
+  const skipInitialFetchRef = useRef(Boolean(initialData));
+
   useEffect(() => {
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false;
+      return;
+    }
     refreshAll();
   }, [refreshAll]);
 
