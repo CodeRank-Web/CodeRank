@@ -3,10 +3,11 @@
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
-import LiveRoomPanel from "@/components/LiveRoomPanel";
+import dynamic from "next/dynamic";
+const LiveRoomPanel = dynamic(() => import("@/components/LiveRoomPanel"), { ssr: false, loading: () => <div className="panel"><div className="empty">Loading Live Room...</div></div> });
 import CandidateTasksPanel from "@/components/CandidateTasksPanel";
 import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
-import CandidateQuestionBankPanel from "@/components/CandidateQuestionBankPanel";
+const CandidateQuestionBankPanel = dynamic(() => import("@/components/CandidateQuestionBankPanel"), { ssr: false, loading: () => <div className="panel"><div className="empty">Loading Question Bank & Editor...</div></div> });
 import ProgramChatPanel from "@/components/ProgramChatPanel";
 import type { Profile } from "@/lib/types";
 

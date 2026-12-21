@@ -3,7 +3,8 @@
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
-import LiveRoomPanel from "@/components/LiveRoomPanel";
+import dynamic from "next/dynamic";
+const LiveRoomPanel = dynamic(() => import("@/components/LiveRoomPanel"), { ssr: false, loading: () => <div className="panel"><div className="empty">Loading Live Room...</div></div> });
 import QuestionBankUploadBox from "@/components/QuestionBankUploadBox";
 import EditQuestionModal from "@/components/admin/EditQuestionModal";
 import AdminCodeSubmissionsPanel from "@/components/AdminCodeSubmissionsPanel";

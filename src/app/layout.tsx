@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "CodeRank — Community Coding Assessment Platform",
-  description: "Timed coding assessments, sandboxed grading, AI code quality feedback, and live leaderboards.",
+  description: "Collaborative coding tasks, multi-language question bank, live video rooms, program chat, and unified points leaderboards.",
 };
 
 export default function RootLayout({
