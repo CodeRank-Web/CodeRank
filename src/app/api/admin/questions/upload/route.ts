@@ -300,35 +300,59 @@ async function insertRelationalTestCases(
 ): Promise<number> {
   if (cases.length === 0) return 0;
 
-  let rows: Array<Record<string, unknown>> = cases.map((tc, idx) => ({
-    question_id: questionId,
-    input: tc.input,
-    expected_output: tc.expected_output,
-    is_hidden: tc.is_hidden,
-    order_index: idx,
-  }));
+  // Try detected repo columns first, then fall back across common schema naming conventions
+  const colPairs: Array<{ inCol: string; outCol: string }> = [
+    { inCol: "stdin", outCol: "expected_stdout" },
+    { inCol: "stdin", outCol: "expected_output" },
+    { inCol: "stdin", outCol: "expected_stdout" },
+    { inCol: "stdin", outCol: "expected" },
+    { inCol: "input", outCol: "expected_output" },
+    { inCol: "input", outCol: "output" },
+    { inCol: "input_data", outCol: "expected_output" },
+    { inCol: "input_data", outCol: "output_data" },
+  ];
 
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    const { error } = await admin.from("test_cases").insert(rows);
-    if (!error) return rows.length;
+  const seen = new Set<string>();
+  const uniquePairs = colPairs.filter((p) => {
+    const k = `${p.inCol}::${p.outCol}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 
-    const msg = error.message || "";
-    const missingMatch =
-      msg.match(/Could not find the ['"]([^'"]+)['"] column/i) ||
-      msg.match(/column ['"]([^'"]+)['"] of relation ['"]test_cases['"] does not exist/i);
+  for (const pair of uniquePairs) {
+    let rows: Array<Record<string, unknown>> = cases.map((tc, idx) => ({
+      question_id: questionId,
+      [pair.inCol]: tc.input,
+      [pair.outCol]: tc.expected_output,
+      is_hidden: tc.is_hidden,
+    }));
 
-    if (missingMatch) {
-      const badCol = missingMatch[1];
-      rows = rows.map((r) => {
-        const copy = { ...r };
-        delete copy[badCol];
-        return copy;
-      });
-      continue;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const { error } = await admin.from("test_cases").insert(rows);
+      if (!error) return rows.length;
+
+      const msg = error.message || "";
+      const missingMatch =
+        msg.match(/Could not find the ['"]([^'"]+)['"] column/i) ||
+        msg.match(/column ['"]([^'"]+)['"] of relation ['"]test_cases['"] does not exist/i);
+
+      if (missingMatch) {
+        const badCol = missingMatch[1];
+        // Never silently drop input/output columns — switch to next column-name pair instead!
+        if (badCol === pair.inCol || badCol === pair.outCol) {
+          break;
+        }
+        rows = rows.map((r) => {
+          const copy = { ...r };
+          delete copy[badCol];
+          return copy;
+        });
+        continue;
+      }
+
+      break;
     }
-
-    // If table doesn't exist or another error occurs, stop gracefully without failing question insert
-    break;
   }
 
   return 0;

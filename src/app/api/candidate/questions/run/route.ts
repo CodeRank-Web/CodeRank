@@ -30,13 +30,43 @@ function parseTestCases(raw: unknown): TestCase[] {
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
     const obj = item as Record<string, unknown>;
-    result.push({
-      input: String(obj.input ?? obj.stdin ?? ""),
-      expectedOutput: String(
-        obj.expected_output ?? obj.expectedOutput ?? obj.output ?? obj.expected ?? ""
-      ),
-      isHidden: Boolean(obj.is_hidden ?? obj.isHidden ?? obj.hidden ?? false),
-    });
+    const input = String(
+      obj["stdin"] ??
+        obj.stdin ??
+        obj.input ??
+        obj.input_data ??
+        obj.input_text ??
+        obj.test_input ??
+        ""
+    );
+    const expectedOutput = String(
+      obj["expected_stdout"] ??
+        obj.expected_output ??
+        obj.expected_stdout ??
+        obj.expectedOutput ??
+        obj.expected ??
+        obj.stdout ??
+        obj.output_data ??
+        obj.expected_text ??
+        obj.test_output ??
+        obj.output ??
+        ""
+    );
+    const isHidden =
+      typeof obj.is_hidden === "boolean"
+        ? obj.is_hidden
+        : typeof obj.isHidden === "boolean"
+        ? obj.isHidden
+        : typeof obj.hidden === "boolean"
+        ? obj.hidden
+        : typeof obj.is_sample === "boolean"
+        ? !obj.is_sample
+        : false;
+
+    // Skip blank placeholder rows so sample_input / sample_output fallback works cleanly
+    if (!input.trim() && !expectedOutput.trim()) continue;
+
+    result.push({ input, expectedOutput, isHidden });
   }
   return result;
 }
