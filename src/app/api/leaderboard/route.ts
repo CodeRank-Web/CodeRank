@@ -1,49 +1,38 @@
 import { NextResponse } from "next/server";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { computeUnifiedLeaderboard } from "@/lib/points";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const auth = await requireApprovedUser();
   if (auth.error) return auth.error;
 
-  const admin = createAdminClient();
-  const requestedProgramId = new URL(request.url).searchParams.get("programId");
+  const isAdmin = isAdminRole(auth.profile.role);
+  const requestedProgramId = new URL(request.url).searchParams.get("programId")?.trim() || "";
+  const targetProgramId = isAdmin ? requestedProgramId : auth.profile.program_id || "";
 
-  let query = admin
-    .from("profiles")
-    .select("id, full_name, email, role, program_id, rank_title, points, completed_assessments")
-    .eq("status", "approved")
-    .eq("role", "candidate")
-    .order("points", { ascending: false })
-    .order("completed_assessments", { ascending: false })
-    .order("full_name", { ascending: true });
-
-  if (!isAdminRole(auth.profile.role)) {
-    if (!auth.profile.program_id) {
-      return NextResponse.json({ leaderboard: [] });
-    }
-    query = query.eq("program_id", auth.profile.program_id);
-  } else if (requestedProgramId) {
-    query = query.eq("program_id", requestedProgramId);
+  if (!isAdmin && !targetProgramId) {
+    return NextResponse.json({ leaderboard: [] });
   }
 
-  const [{ data, error }, { data: programs }] = await Promise.all([
-    query,
-    admin.from("programs").select("id, name, slug"),
-  ]);
+  const { ranked } = await computeUnifiedLeaderboard(targetProgramId);
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
-  }
-
-  const progMap = new Map(
-    (programs ?? []).map((p) => [p.id, { id: p.id, name: p.name, slug: p.slug }])
-  );
-
-  const enriched = (data ?? []).map((row) => ({
-    ...row,
-    programs: row.program_id ? progMap.get(row.program_id) ?? null : null,
+  const leaderboard = ranked.map((r) => ({
+    id: r.candidateId,
+    full_name: r.fullName,
+    email: r.email,
+    role: "candidate",
+    program_id: r.programId,
+    rank_title: r.rankTitle,
+    points: r.totalPoints,
+    task_points: r.taskPoints,
+    question_points: r.questionPoints,
+    solved_questions: r.solvedQuestions,
+    completed_tasks: r.completedCount,
+    completed_assessments: r.completedCount + r.solvedQuestions,
   }));
 
-  return NextResponse.json({ leaderboard: enriched });
+  return NextResponse.json({ leaderboard });
 }

@@ -3,11 +3,13 @@ import { requireAdmin, requireSuperAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 function slugify(name: string): string {
-  return name
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || `program-${Date.now()}`;
+  return (
+    name
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || `program-${Date.now()}`
+  );
 }
 
 export async function GET() {
@@ -15,12 +17,12 @@ export async function GET() {
   if (auth.error) return auth.error;
 
   const admin = createAdminClient();
-  const [{ data: programs, error }, { data: profiles }, { data: questions }, { data: assessments }] =
+  const [{ data: programs, error }, { data: profiles }, { data: questions }, { data: tasks }] =
     await Promise.all([
       admin.from("programs").select("*").order("created_at", { ascending: true }),
       admin.from("profiles").select("program_id, role, status"),
       admin.from("questions").select("program_id"),
-      admin.from("assessments").select("program_id"),
+      admin.from("tasks").select("program_id"),
     ]);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -37,16 +39,16 @@ export async function GET() {
     if (q.program_id) qCounts.set(q.program_id, (qCounts.get(q.program_id) ?? 0) + 1);
   }
 
-  const aCounts = new Map<string, number>();
-  for (const a of assessments ?? []) {
-    if (a.program_id) aCounts.set(a.program_id, (aCounts.get(a.program_id) ?? 0) + 1);
+  const tCounts = new Map<string, number>();
+  for (const t of tasks ?? []) {
+    if (t.program_id) tCounts.set(t.program_id, (tCounts.get(t.program_id) ?? 0) + 1);
   }
 
   const enriched = (programs ?? []).map((prog) => ({
     ...prog,
     candidate_count: candCounts.get(prog.id) ?? 0,
     question_count: qCounts.get(prog.id) ?? 0,
-    assessment_count: aCounts.get(prog.id) ?? 0,
+    task_count: tCounts.get(prog.id) ?? 0,
   }));
 
   return NextResponse.json({ programs: enriched });

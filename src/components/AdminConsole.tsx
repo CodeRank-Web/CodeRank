@@ -15,9 +15,6 @@ import type {
   Program,
   Profile,
   Question,
-  Assessment,
-  CandidateWindow,
-  Submission,
   PlatformSettings,
   FileSecurityScan,
 } from "@/lib/types";
@@ -27,7 +24,6 @@ type AdminTab =
   | "programs"
   | "candidates"
   | "questions"
-  | "assessments"
   | "submissions"
   | "leaderboard"
   | "tasks"
@@ -41,12 +37,30 @@ interface OverviewData {
   stats: {
     totalCandidates: number;
     pendingApprovals: number;
-    activeAssessments: number;
+    totalQuestions?: number;
+    activeTasks?: number;
     totalSubmissions: number;
   };
   recentCandidates: Profile[];
-  assessments: Assessment[];
-  topLeaders: Profile[];
+  recentTasks?: Array<{
+    id: string;
+    title: string;
+    points: number;
+    due_at: string | null;
+    assigned_count: number;
+    completed_count: number;
+  }>;
+  topLeaders: Array<{
+    id: string;
+    full_name: string;
+    email: string;
+    rank_title: string;
+    points: number;
+    task_points?: number;
+    question_points?: number;
+    solved_questions?: number;
+    completed_tasks?: number;
+  }>;
 }
 
 function initials(name: string) {
@@ -63,12 +77,6 @@ function fmtDate(iso: string) {
   return new Date(iso).toLocaleString();
 }
 
-function toDatetimeLocal(iso: string) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
 
 export default function AdminConsole({ adminProfile }: { adminProfile: Profile }) {
   const [tab, setTab] = useState<AdminTab>("overview");
@@ -91,9 +99,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [candidates, setCandidates] = useState<Profile[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
-  const [assessments, setAssessments] = useState<Assessment[]>([]);
-  const [windows, setWindows] = useState<CandidateWindow[]>([]);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [securityScans, setSecurityScans] = useState<FileSecurityScan[]>([]);
@@ -112,33 +117,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     Array<{ stdin: string; expected_stdout: string; weight: number; is_hidden: boolean }>
   >([{ stdin: "", expected_stdout: "", weight: 2, is_hidden: true }]);
   const [uploadStatus, setUploadStatus] = useState("No file selected");
-
-  // Assessment modal state
-  const [showAssessmentModal, setShowAssessmentModal] = useState(false);
-  const [aName, setAName] = useState("");
-  const [aDesc, setADesc] = useState("");
-  const [aDuration, setADuration] = useState(60);
-  const [aStatus, setAStatus] = useState<"Draft" | "Upcoming" | "Live">("Live");
-  const [aSelectedQuestions, setASelectedQuestions] = useState<string[]>([]);
-  const [aAssignMode, setAAssignMode] = useState<"none" | "all_approved" | "single">("all_approved");
-  const [aCandidateId, setACandidateId] = useState("");
-  const [aStart, setAStart] = useState("");
-  const [aEnd, setAEnd] = useState("");
-
-  // Edit Window modal state
-  const [editingWindow, setEditingWindow] = useState<CandidateWindow | null>(null);
-  const [editStart, setEditStart] = useState("");
-  const [editEnd, setEditEnd] = useState("");
-
-  // Assign Window modal state
-  const [showAssignModal, setShowAssignModal] = useState(false);
-  const [assignUserId, setAssignUserId] = useState("");
-  const [assignAssessmentId, setAssignAssessmentId] = useState("");
-  const [assignStart, setAssignStart] = useState("");
-  const [assignEnd, setAssignEnd] = useState("");
-
-  // Inspect submission modal
-  const [inspectSub, setInspectSub] = useState<Submission | null>(null);
 
   const notify = useCallback((text: string, isError = false) => {
     setToastMsg({ text, isError });
@@ -167,9 +145,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
       if (ovR.ok) setOverview(await ovR.json());
       if (candR.ok) setCandidates((await candR.json()).candidates ?? []);
       if (qR.ok) setQuestions((await qR.json()).questions ?? []);
-      if (aR.ok) setAssessments((await aR.json()).assessments ?? []);
-      if (wR.ok) setWindows((await wR.json()).windows ?? []);
-      if (subR.ok) setSubmissions((await subR.json()).submissions ?? []);
       if (lbR.ok) setLeaderboard((await lbR.json()).leaderboard ?? []);
       if (setR.ok) setSettings((await setR.json()).settings ?? null);
       if (secR.ok) {
@@ -264,7 +239,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   async function handleDeleteProgram(id: string, name: string) {
     if (
       !window.confirm(
-        `Delete program "${name}"? All questions, assessments, windows, and submissions inside this program will be permanently deleted.`
+        `Delete program "${name}"? All tasks, questions, and submissions inside this program will be permanently deleted.`
       )
     ) {
       return;
@@ -471,101 +446,10 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     refreshAll();
   }
 
-  async function handleCreateAssessment() {
-    if (!aName.trim()) return notify("Enter an assessment name.", true);
-    const targetProgramId = activeProgramId || programs[0]?.id;
-    if (!targetProgramId) return notify("Create a program first.", true);
-    const res = await fetch("/api/admin/assessments", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        program_id: targetProgramId,
-        name: aName,
-        description: aDesc,
-        duration_minutes: aDuration,
-        status: aStatus,
-        question_ids: aSelectedQuestions,
-        assign_mode: aAssignMode,
-        candidate_id: aCandidateId || undefined,
-        starts_at: aStart ? new Date(aStart).toISOString() : undefined,
-        ends_at: aEnd ? new Date(aEnd).toISOString() : undefined,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) return notify(data.error || "Failed to create assessment", true);
-    setShowAssessmentModal(false);
-    setAName("");
-    setADesc("");
-    setASelectedQuestions([]);
-    notify("Assessment created.");
-    refreshAll();
-  }
 
-  async function handleAssessmentStatus(id: string, status: string) {
-    const res = await fetch(`/api/admin/assessments/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    if (!res.ok) return notify("Status update failed", true);
-    notify(`Assessment set to ${status}.`);
-    refreshAll();
-  }
 
-  async function handleDeleteAssessment(id: string, name: string) {
-    if (
-      !window.confirm(
-        `Delete "${name}"? This will also remove all assigned candidate windows and submissions for this assessment.`
-      )
-    ) {
-      return;
-    }
-    const res = await fetch(`/api/admin/assessments/${id}`, {
-      method: "DELETE",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) return notify(data.error || "Failed to delete assessment", true);
-    notify("Assessment deleted.");
-    refreshAll();
-  }
 
-  async function handleSaveWindow() {
-    if (!editingWindow) return;
-    const res = await fetch(`/api/admin/windows/${editingWindow.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        starts_at: new Date(editStart).toISOString(),
-        ends_at: new Date(editEnd).toISOString(),
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) return notify(data.error || "Update failed", true);
-    setEditingWindow(null);
-    notify("Candidate window updated.");
-    refreshAll();
-  }
 
-  async function handleAssignWindow() {
-    if (!assignUserId || !assignAssessmentId || !assignStart || !assignEnd) {
-      return notify("Fill in candidate, assessment, start, and end times.", true);
-    }
-    const res = await fetch("/api/admin/windows", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        user_id: assignUserId,
-        assessment_id: assignAssessmentId,
-        starts_at: new Date(assignStart).toISOString(),
-        ends_at: new Date(assignEnd).toISOString(),
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) return notify(data.error || "Could not assign window", true);
-    setShowAssignModal(false);
-    notify("Time window assigned.");
-    refreshAll();
-  }
 
   async function handleSaveSettings() {
     if (!settings) return;
@@ -674,7 +558,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
               value={activeProgramId}
               onChange={(e) => {
                 setActiveProgramId(e.target.value);
-                setASelectedQuestions([]);
               }}
               style={{
                 background: "#0c1425",
@@ -717,16 +600,13 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                 <div>
                   <div className="eyebrow">ADMIN CONSOLE</div>
                   <h1>Welcome, {adminProfile.full_name.split(" ")[0]}</h1>
-                  <p className="sub">Live overview across your community coding assessments.</p>
+                  <p className="sub">Live overview across your community tasks and question bank.</p>
                 </div>
                 <button
                   className="btn"
-                  onClick={() => {
-                    setTab("assessments");
-                    setShowAssessmentModal(true);
-                  }}
+                  onClick={() => setTab("tasks")}
                 >
-                  ＋ Create assessment
+                  ＋ Manage tasks
                 </button>
               </div>
 
@@ -742,21 +622,23 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                   <div className="muted" style={{ fontSize: 11 }}>Awaiting your review</div>
                 </div>
                 <div className="card">
-                  <div className="stat-top">Active assessments <span>⌁</span></div>
-                  <div className="stat-num">{overview?.stats.activeAssessments ?? 0}</div>
-                  <div className="muted" style={{ fontSize: 11 }}>Live &amp; upcoming</div>
+                  <div className="stat-top">Active tasks <span>📋</span></div>
+                  <div className="stat-num">{overview?.stats.activeTasks ?? 0}</div>
+                  <div className="muted" style={{ fontSize: 11 }}>
+                    {overview?.stats.totalQuestions ?? 0} questions in bank
+                  </div>
                 </div>
                 <div className="card">
                   <div className="stat-top">Total submissions <span>▣</span></div>
                   <div className="stat-num">{overview?.stats.totalSubmissions ?? 0}</div>
-                  <div className="muted" style={{ fontSize: 11 }}>Auto-graded runs</div>
+                  <div className="muted" style={{ fontSize: 11 }}>Code &amp; task completions</div>
                 </div>
               </div>
 
               <div className="grid2">
                 <div className="card">
                   <h3>Recent sign-ups</h3>
-                  <p className="hint">Approve verified Gmail accounts before they access tests.</p>
+                  <p className="hint">Approve verified Gmail accounts before they access tasks and question bank.</p>
                   <div className="table-wrap">
                     <table>
                       <thead>
@@ -805,22 +687,27 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                 </div>
 
                 <div className="card">
-                  <h3>Assessment activity</h3>
-                  <p className="hint">Current and upcoming assessment sets.</p>
+                  <h3>Recent tasks</h3>
+                  <p className="hint">Latest allocated tasks across your program.</p>
                   <div className="list">
-                    {(overview?.assessments ?? []).map((a) => (
-                      <div className="list-item" key={a.id}>
+                    {(overview?.recentTasks ?? []).map((t) => (
+                      <div className="list-item" key={t.id}>
                         <div>
-                          <strong>{a.name}</strong>
-                          <small>{a.assigned_count ?? 0} assigned · {a.duration_minutes} min</small>
+                          <strong>{t.title}</strong>
+                          <small>
+                            {t.completed_count}/{t.assigned_count} completed · {t.points} pts
+                          </small>
                         </div>
-                        <span className={`status ${a.status === "Live" ? "approved" : "pending"}`}>
-                          {a.status}
-                        </span>
+                        <button
+                          className="btn secondary small"
+                          onClick={() => setTab("tasks")}
+                        >
+                          Open →
+                        </button>
                       </div>
                     ))}
-                    {!overview?.assessments.length && (
-                      <div className="empty">No assessments created yet.</div>
+                    {!(overview?.recentTasks?.length) && (
+                      <div className="empty">No tasks created yet.</div>
                     )}
                   </div>
                 </div>
@@ -828,15 +715,17 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
               <div className="card" style={{ marginTop: 16 }}>
                 <h3>Leaderboard snapshot</h3>
-                <p className="hint">Top performers across graded assessments.</p>
-                {leaderboard.slice(0, 5).map((c, i) => (
+                <p className="hint">Top performers across tasks and question bank.</p>
+                {(overview?.topLeaders ?? []).map((c, i) => (
                   <div className="leader" key={c.id}>
                     <div className="medal">{i === 0 ? "♛" : i + 1}</div>
                     <div className="person">
                       <div className="mini">{initials(c.full_name)}</div>
                       <div>
                         <strong>{c.full_name}</strong>
-                        <small className="muted" style={{ display: "block" }}>{c.rank_title}</small>
+                        <small className="muted" style={{ display: "block" }}>
+                          {c.rank_title} · {c.completed_tasks ?? 0} tasks · {c.solved_questions ?? 0} solved
+                        </small>
                       </div>
                     </div>
                     <div className="progress">
@@ -845,7 +734,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                     <div className="rank">{c.points} pts</div>
                   </div>
                 ))}
-                {leaderboard.length === 0 && <div className="empty">No approved candidates yet.</div>}
+                {!(overview?.topLeaders?.length) && <div className="empty">No approved candidates yet.</div>}
                 <div style={{ marginTop: 12 }}>
                   <button className="btn secondary small" onClick={() => setTab("leaderboard")}>
                     Open leaderboard →
@@ -862,7 +751,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                 <div>
                   <div className="eyebrow">ACCESS CONTROL</div>
                   <h1>Candidates</h1>
-                  <p className="sub">Approve verified Gmail accounts before they can enter assessments.</p>
+                  <p className="sub">Approve verified Gmail accounts before they can access tasks and the question bank.</p>
                 </div>
                 <button
                   className="btn secondary"
@@ -1184,116 +1073,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
             </section>
           )}
 
-          {/* ASSESSMENTS & WINDOWS */}
-          {tab === "assessments" && (
-            <section>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">TEST CONFIGURATION</div>
-                  <h1>Assessments &amp; time windows</h1>
-                  <p className="sub">Assign question sets and enforce each candidate&apos;s individual schedule server-side.</p>
-                </div>
-                <div className="actions">
-                  <button className="btn secondary" onClick={() => setShowAssignModal(true)}>
-                    ＋ Assign candidate window
-                  </button>
-                  <button className="btn" onClick={() => setShowAssessmentModal(true)}>
-                    ＋ New assessment
-                  </button>
-                </div>
-              </div>
-
-              <div className="notice">
-                Deadlines are enforced server-side. Candidates can only enter during their assigned window, code drafts autosave every 10 seconds, and expiring timers automatically grade and submit drafts.
-              </div>
-
-              <div className="panel">
-                <h3>Candidate time windows</h3>
-                <p className="hint">Adjust start/end timestamps independently for any member.</p>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr><th>CANDIDATE</th><th>ASSESSMENT</th><th>START</th><th>END</th><th>STATUS</th><th>ACTION</th></tr>
-                    </thead>
-                    <tbody>
-                      {windows.map((w) => (
-                        <tr key={w.id}>
-                          <td><strong>{w.profiles?.full_name ?? "Member"}</strong></td>
-                          <td>{w.assessments?.name ?? "Assessment"}</td>
-                          <td>{fmtDate(w.starts_at)}</td>
-                          <td>{fmtDate(w.ends_at)}</td>
-                          <td>
-                            <span className={`status ${w.status === "Submitted" ? "approved" : w.status === "Expired" ? "rejected" : "pending"}`}>
-                              {w.status}
-                            </span>
-                          </td>
-                          <td>
-                            <button
-                              className="btn secondary small"
-                              onClick={() => {
-                                setEditingWindow(w);
-                                setEditStart(toDatetimeLocal(w.starts_at));
-                                setEditEnd(toDatetimeLocal(w.ends_at));
-                              }}
-                            >
-                              Edit window
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                      {windows.length === 0 && (
-                        <tr><td colSpan={6} className="empty">No candidate windows scheduled yet.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div className="panel">
-                <h3>Assessment sets</h3>
-                <div className="list">
-                  {assessments.map((a) => (
-                    <div className="list-item" key={a.id}>
-                      <div>
-                        <strong>{a.name}</strong>
-                        <small>
-                          {a.question_count ?? 0} questions · {a.duration_minutes} min · {a.assigned_count ?? 0} candidates assigned
-                        </small>
-                      </div>
-                      <div className="actions">
-                        <select
-                          style={{
-                            background: "#0c1425",
-                            color: "var(--text)",
-                            border: "1px solid var(--line)",
-                            borderRadius: 8,
-                            padding: "6px 8px",
-                            fontSize: 12,
-                          }}
-                          value={a.status}
-                          onChange={(e) => handleAssessmentStatus(a.id, e.target.value)}
-                        >
-                          <option>Draft</option>
-                          <option>Upcoming</option>
-                          <option>Live</option>
-                          <option>Completed</option>
-                        </select>
-                        <button
-                          className="btn secondary small"
-                          style={{ color: "#f87171", borderColor: "rgba(248, 113, 113, 0.35)" }}
-                          onClick={() => handleDeleteAssessment(a.id, a.name)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                  {assessments.length === 0 && <div className="empty">No assessments yet.</div>}
-                </div>
-              </div>
-            </section>
-          )}
-
           {/* SUBMISSIONS */}
           {tab === "submissions" && (
             <section>
@@ -1301,51 +1080,10 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                 <div>
                   <div className="eyebrow">EVALUATION LOG</div>
                   <h1>Submissions</h1>
-                  <p className="sub">Inspect test verdicts, source code, and Gemini AI code quality feedback.</p>
+                  <p className="sub">Inspect candidate question bank submissions, test verdicts, and source code.</p>
                 </div>
               </div>
               <AdminCodeSubmissionsPanel defaultProgramId={activeProgramId} />
-              <details style={{ marginTop: 18 }}>
-                <summary className="muted" style={{ cursor: "pointer", fontSize: 12 }}>
-                  Archived legacy assessment submissions
-                </summary>
-                <div style={{ marginTop: 10 }}>
-                  <div className="panel">
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr><th>CANDIDATE</th><th>QUESTION</th><th>LANG</th><th>TESTS</th><th>AI</th><th>POINTS</th><th>VERDICT</th><th>CODE</th></tr>
-                    </thead>
-                    <tbody>
-                      {submissions.map((s) => (
-                        <tr key={s.id}>
-                          <td><strong>{s.profiles?.full_name ?? "Member"}</strong></td>
-                          <td>{s.questions?.title ?? "Question"}</td>
-                          <td>{s.language}</td>
-                          <td>{s.passed_tests}/{s.total_tests} ({s.test_score}%)</td>
-                          <td>{s.ai_score !== null ? `${s.ai_score}%` : "—"}</td>
-                          <td className="rank">{s.final_points}</td>
-                          <td>
-                            <span className={`status ${s.verdict === "Accepted" ? "approved" : s.verdict === "Partial" ? "pending" : "rejected"}`}>
-                              {s.verdict}
-                            </span>
-                          </td>
-                          <td>
-                            <button className="btn secondary small" onClick={() => setInspectSub(s)}>
-                              Inspect
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                      {submissions.length === 0 && (
-                        <tr><td colSpan={8} className="empty">No submissions recorded yet.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-                </div>
-              </details>
             </section>
           )}
 
@@ -1356,35 +1094,11 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                 <div>
                   <div className="eyebrow">PERFORMANCE</div>
                   <h1>Leaderboard</h1>
-                  <p className="sub">Auto-calculated from verified test scores and platform promotion rules.</p>
+                  <p className="sub">Live standings combining Task points and Question Bank points.</p>
                 </div>
                 <span className="pill">↻ Live Postgres ranking</span>
               </div>
-
-              <div className="panel">
-                <h3>Overall community rankings</h3>
-                <p className="hint">Visible to all approved community members.</p>
-                {leaderboard.map((c, i) => (
-                  <div className="leader" key={c.id}>
-                    <div className="medal">{i === 0 ? "♛" : i + 1}</div>
-                    <div className="person">
-                      <div className="mini">{initials(c.full_name)}</div>
-                      <div>
-                        <strong>{c.full_name}</strong>
-                        <small className="muted" style={{ display: "block" }}>
-                          {c.rank_title} · {c.completed_assessments} completed
-                        </small>
-                      </div>
-                    </div>
               <PointsLeaderboardPanel isAdmin={true} programId={activeProgramId} />
-                    <div className="progress">
-                      <span style={{ width: `${Math.min(100, Math.round((c.points / maxPoints) * 100))}%` }} />
-                    </div>
-                    <div className="rank">{c.points} pts</div>
-                  </div>
-                ))}
-                {leaderboard.length === 0 && <div className="empty">No ranked members yet.</div>}
-              </div>
             </section>
           )}
 
@@ -1396,7 +1110,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                   <div className="eyebrow">MULTI-PROGRAM ARCHITECTURE</div>
                   <h1>Programs</h1>
                   <p className="sub">
-                    Each program has isolated candidates, question banks, assessments, and leaderboards. All admins can access every program.
+                    Each program has isolated candidates, tasks, question banks, and leaderboards. All admins can access every program.
                   </p>
                 </div>
                 {activeProgram && (
@@ -1447,7 +1161,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                           {activeProgramId === p.id && <span className="pill">Selected</span>}
                         </strong>
                         <small>
-                          {p.description || "Isolated program workspace"} · {p.candidate_count ?? 0} candidates · {p.question_count ?? 0} questions · {p.assessment_count ?? 0} assessments
+                          {p.description || "Isolated program workspace"} · {p.candidate_count ?? 0} candidates · {p.question_count ?? 0} questions · {p.task_count ?? 0} tasks
                         </small>
                       </div>
                       <div className="actions">
@@ -1622,7 +1336,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                     />
                   </div>
                   <div className="field">
-                    <label>Minimum completed assessments</label>
+                    <label>Minimum completed tasks</label>
                     <input
                       type="number"
                       min={1}
@@ -1702,196 +1416,9 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
         </div>
       )}
 
-      {/* CREATE ASSESSMENT MODAL */}
-      {showAssessmentModal && (
-        <div className="modal-back" onClick={() => setShowAssessmentModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <h3 style={{ margin: 0 }}>Create assessment</h3>
-              <button className="close" onClick={() => setShowAssessmentModal(false)}>×</button>
-            </div>
-            <div className="form-grid">
-              <div className="field full">
-                <label>Assessment name</label>
-                <input value={aName} onChange={(e) => setAName(e.target.value)} placeholder="e.g. DSA Screening — Round 1" />
-              </div>
-              <div className="field full">
-                <label>Description</label>
-                <input value={aDesc} onChange={(e) => setADesc(e.target.value)} placeholder="Short instructions for candidates" />
-              </div>
-              <div className="field">
-                <label>Duration (minutes)</label>
-                <input type="number" value={aDuration} onChange={(e) => setADuration(Number(e.target.value))} />
-              </div>
-              <div className="field">
-                <label>Status</label>
-                <select value={aStatus} onChange={(e) => setAStatus(e.target.value as "Draft" | "Upcoming" | "Live")}>
-                  <option>Live</option>
-                  <option>Upcoming</option>
-                  <option>Draft</option>
-                </select>
-              </div>
-              <div className="field full">
-                <label>Select questions from bank</label>
-                <div className="actions">
-                  {questions.map((q) => (
-                    <label className="checkbox-pill" key={q.id}>
-                      <input
-                        type="checkbox"
-                        checked={aSelectedQuestions.includes(q.id)}
-                        onChange={(e) =>
-                          setASelectedQuestions((prev) =>
-                            e.target.checked ? [...prev, q.id] : prev.filter((id) => id !== q.id)
-                          )
-                        }
-                      />
-                      {q.title} ({q.points} pts)
-                    </label>
-                  ))}
-                  {questions.length === 0 && <span className="muted">Create questions first.</span>}
-                </div>
-              </div>
-              <div className="field full">
-                <label>Assign initial time window</label>
-                <select
-                  value={aAssignMode}
-                  onChange={(e) => setAAssignMode(e.target.value as "none" | "all_approved" | "single")}
-                >
-                  <option value="all_approved">All approved candidates</option>
-                  <option value="single">Single candidate</option>
-                  <option value="none">Do not assign yet</option>
-                </select>
-              </div>
-              {aAssignMode === "single" && (
-                <div className="field full">
-                  <label>Candidate</label>
-                  <select value={aCandidateId} onChange={(e) => setACandidateId(e.target.value)}>
-                    <option value="">Choose candidate...</option>
-                    {approvedCandidates.map((c) => (
-                      <option key={c.id} value={c.id}>{c.full_name} ({c.email})</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {aAssignMode !== "none" && (
-                <>
-                  <div className="field">
-                    <label>Window start</label>
-                    <input type="datetime-local" value={aStart} onChange={(e) => setAStart(e.target.value)} />
-                  </div>
-                  <div className="field">
-                    <label>Window end</label>
-                    <input type="datetime-local" value={aEnd} onChange={(e) => setAEnd(e.target.value)} />
-                  </div>
-                </>
-              )}
-            </div>
-            <div className="actions" style={{ marginTop: 18 }}>
-              <button className="btn" onClick={handleCreateAssessment}>Create assessment</button>
-              <button className="btn secondary" onClick={() => setShowAssessmentModal(false)}>Cancel</button>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* ASSIGN WINDOW MODAL */}
-      {showAssignModal && (
-        <div className="modal-back" onClick={() => setShowAssignModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <h3 style={{ margin: 0 }}>Assign candidate window</h3>
-              <button className="close" onClick={() => setShowAssignModal(false)}>×</button>
-            </div>
-            <div className="form-grid">
-              <div className="field full">
-                <label>Approved member</label>
-                <select value={assignUserId} onChange={(e) => setAssignUserId(e.target.value)}>
-                  <option value="">Choose member...</option>
-                  {approvedCandidates.map((c) => (
-                    <option key={c.id} value={c.id}>{c.full_name} ({c.email})</option>
-                  ))}
-                </select>
-              </div>
-              <div className="field full">
-                <label>Assessment</label>
-                <select value={assignAssessmentId} onChange={(e) => setAssignAssessmentId(e.target.value)}>
-                  <option value="">Choose assessment...</option>
-                  {assessments.map((a) => (
-                    <option key={a.id} value={a.id}>{a.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label>Start time</label>
-                <input type="datetime-local" value={assignStart} onChange={(e) => setAssignStart(e.target.value)} />
-              </div>
-              <div className="field">
-                <label>End time</label>
-                <input type="datetime-local" value={assignEnd} onChange={(e) => setAssignEnd(e.target.value)} />
-              </div>
-            </div>
-            <div className="actions" style={{ marginTop: 18 }}>
-              <button className="btn" onClick={handleAssignWindow}>Assign window</button>
-              <button className="btn secondary" onClick={() => setShowAssignModal(false)}>Cancel</button>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* EDIT WINDOW MODAL */}
-      {editingWindow && (
-        <div className="modal-back" onClick={() => setEditingWindow(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <h3 style={{ margin: 0 }}>Edit candidate window</h3>
-              <button className="close" onClick={() => setEditingWindow(null)}>×</button>
-            </div>
-            <p className="muted">
-              {editingWindow.profiles?.full_name} · {editingWindow.assessments?.name}
-            </p>
-            <div className="form-grid">
-              <div className="field">
-                <label>Start time</label>
-                <input type="datetime-local" value={editStart} onChange={(e) => setEditStart(e.target.value)} />
-              </div>
-              <div className="field">
-                <label>End time</label>
-                <input type="datetime-local" value={editEnd} onChange={(e) => setEditEnd(e.target.value)} />
-              </div>
-            </div>
-            <div className="actions" style={{ marginTop: 18 }}>
-              <button className="btn" onClick={handleSaveWindow}>Save time window</button>
-              <button className="btn secondary" onClick={() => setEditingWindow(null)}>Cancel</button>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* INSPECT SUBMISSION MODAL */}
-      {inspectSub && (
-        <div className="modal-back" onClick={() => setInspectSub(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-head">
-              <h3 style={{ margin: 0 }}>
-                {inspectSub.profiles?.full_name} — {inspectSub.questions?.title}
-              </h3>
-              <button className="close" onClick={() => setInspectSub(null)}>×</button>
-            </div>
-            <div className="actions" style={{ marginBottom: 12 }}>
-              <span className="pill">{inspectSub.language}</span>
-              <span className="pill">Tests: {inspectSub.passed_tests}/{inspectSub.total_tests}</span>
-              <span className="pill">Points: {inspectSub.final_points}</span>
-              <span className="pill">{inspectSub.verdict}</span>
-            </div>
-            {inspectSub.ai_feedback && (
-              <div className="notice">
-                <strong>AI Review ({inspectSub.ai_score ?? "—"}%):</strong> {inspectSub.ai_feedback}
-              </div>
-            )}
-            <pre className="code-block" style={{ maxHeight: 380 }}>{inspectSub.source_code}</pre>
-          </div>
-        </div>
-      )}
 
       {toastMsg && (
         <div className={`toast ${toastMsg.isError ? "error" : ""}`}>{toastMsg.text}</div>

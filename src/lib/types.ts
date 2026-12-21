@@ -10,6 +10,7 @@ export interface Program {
   created_at: string;
   candidate_count?: number;
   question_count?: number;
+  task_count?: number;
   assessment_count?: number;
 }
 

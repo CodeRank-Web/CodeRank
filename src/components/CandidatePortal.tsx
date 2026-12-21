@@ -8,50 +8,47 @@ import CandidateTasksPanel from "@/components/CandidateTasksPanel";
 import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
 import CandidateQuestionBankPanel from "@/components/CandidateQuestionBankPanel";
 import ProgramChatPanel from "@/components/ProgramChatPanel";
-import type { Profile, CandidateWindow } from "@/lib/types";
+import type { Profile } from "@/lib/types";
 
 function initials(name: string) {
-  return name
-    .split(" ")
-    .filter(Boolean)
-    .map((x) => x[0]?.toUpperCase())
-    .slice(0, 2)
-    .join("") || "CR";
+  return (
+    name
+      .split(" ")
+      .filter(Boolean)
+      .map((x) => x[0]?.toUpperCase())
+      .slice(0, 2)
+      .join("") || "CR"
+  );
 }
 
 export default function CandidatePortal({ profile }: { profile: Profile }) {
-  const [tab, setTab] = useState<"assessments" | "tasks" | "questions" | "leaderboard" | "chat" | "live">("tasks");
-  const [windows, setWindows] = useState<CandidateWindow[]>([]);
-  const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
-  const [serverNow, setServerNow] = useState<number>(Date.now());
-  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<"tasks" | "questions" | "leaderboard" | "chat" | "live">("tasks");
+  const [livePoints, setLivePoints] = useState<number>(profile.points ?? 0);
+  const [liveRankTitle, setLiveRankTitle] = useState<string>(profile.rank_title || "Beginner");
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const syncMyPoints = useCallback(async () => {
     try {
-      const [aRes, lRes] = await Promise.all([
-        fetch("/api/portal/assessments"),
-        fetch("/api/leaderboard"),
-      ]);
-      if (aRes.ok) {
-        const d = await aRes.json();
-        setWindows(d.windows ?? []);
-        if (d.serverTime) setServerNow(new Date(d.serverTime).getTime());
+      const qs = profile.program_id ? `?programId=${encodeURIComponent(profile.program_id)}` : "";
+      const res = await fetch(`/api/leaderboard/points${qs}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const me =
+        data.mySummary ||
+        (data.leaderboard ?? []).find(
+          (row: { candidateId?: string }) => row.candidateId === profile.id
+        );
+      if (me) {
+        setLivePoints(Number(me.totalPoints ?? 0));
+        if (me.rankTitle) setLiveRankTitle(me.rankTitle);
       }
-      if (lRes.ok) {
-        const d = await lRes.json();
-        setLeaderboard(d.leaderboard ?? []);
-      }
-    } finally {
-      setLoading(false);
+    } catch {
+      // ignore transient network errors
     }
-  }, []);
+  }, [profile.id, profile.program_id]);
 
   useEffect(() => {
-    load();
-  }, [load]);
-
-  const maxPoints = Math.max(100, ...leaderboard.map((l) => l.points));
+    syncMyPoints();
+  }, [syncMyPoints, tab]);
 
   return (
     <div className="app">
@@ -117,7 +114,9 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
             <strong style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis" }}>
               {profile.full_name}
             </strong>
-            <small>{profile.rank_title} · {profile.points} pts</small>
+            <small>
+              {liveRankTitle} · {livePoints} pts
+            </small>
           </div>
         </div>
       </aside>
@@ -127,9 +126,7 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
           <div className="crumb">
             CodeRank <span style={{ color: "#53627d" }}>/</span>{" "}
             <strong>
-              {tab === "assessments"
-                ? "My Assessments"
-                : tab === "tasks"
+              {tab === "tasks"
                 ? "My Tasks"
                 : tab === "questions"
                 ? "Question Bank"
@@ -141,7 +138,9 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
             </strong>
           </div>
           <div className="top-actions">
-            <span className="pill">{profile.rank_title}</span>
+            <span className="pill">
+              {liveRankTitle} · {livePoints} pts
+            </span>
             <SignOutButton />
           </div>
         </header>
@@ -165,152 +164,6 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
         </div>
 
         <div className="content">
-          {tab === "assessments" && (
-            <section>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">MEMBER WORKSPACE</div>
-                  <h1>Hello, {profile.full_name.split(" ")[0]}</h1>
-                  <p className="sub">Open any live assessment window to launch the coding environment.</p>
-                </div>
-                <button className="btn secondary" onClick={load}>↻ Refresh</button>
-              </div>
-
-              <div className="stats" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
-                <div className="card">
-                  <div className="stat-top">Current rank <span>♛</span></div>
-                  <div className="stat-num" style={{ fontSize: 23, color: "var(--cyan)" }}>
-                    {profile.rank_title}
-                  </div>
-                </div>
-                <div className="card">
-                  <div className="stat-top">Total points <span>★</span></div>
-                  <div className="stat-num">{profile.points}</div>
-                </div>
-                <div className="card">
-                  <div className="stat-top">Completed rounds <span>✓</span></div>
-                  <div className="stat-num">{profile.completed_assessments}</div>
-                </div>
-              </div>
-
-              <div className="panel">
-                <h3>Assigned coding assessments</h3>
-                <p className="hint">Each window opens and closes automatically based on server time.</p>
-
-                {loading ? (
-                  <div className="empty">Loading your schedule...</div>
-                ) : windows.length === 0 ? (
-                  <div className="empty">No assessments have been assigned to you yet.</div>
-                ) : (
-                  <div className="list">
-                    {windows.map((w) => {
-                      const starts = new Date(w.starts_at).getTime();
-                      const ends = new Date(w.ends_at).getTime();
-                      const isOpen =
-                        w.status !== "Submitted" && serverNow >= starts && serverNow <= ends;
-                      const isUpcoming = w.status !== "Submitted" && serverNow < starts;
-
-                      return (
-                        <div className="list-item" key={w.id}>
-                          <div>
-                            <strong>{w.assessments?.name ?? "Coding Assessment"}</strong>
-                            <small>
-                              Window: {new Date(w.starts_at).toLocaleString()} →{" "}
-                              {new Date(w.ends_at).toLocaleString()} ·{" "}
-                              {w.assessments?.duration_minutes ?? 60} min
-                            </small>
-                          </div>
-                          <div className="actions">
-                            <span
-                              className={`status ${
-                                w.status === "Submitted"
-                                  ? "approved"
-                                  : isOpen
-                                  ? "approved"
-                                  : isUpcoming
-                                  ? "pending"
-                                  : "rejected"
-                              }`}
-                            >
-                              {w.status === "Submitted"
-                                ? "SUBMITTED"
-                                : isOpen
-                                ? "OPEN NOW"
-                                : isUpcoming
-                                ? "UPCOMING"
-                                : "EXPIRED"}
-                            </span>
-                            {isOpen && (
-                              <Link href={`/portal/assessment/${w.id}`} className="btn small">
-                                {w.status === "In Progress" ? "Resume →" : "Start →"}
-                              </Link>
-                            )}
-                            {w.status === "Submitted" && (
-                              <Link href={`/portal/assessment/${w.id}`} className="btn secondary small">
-                                View results
-                              </Link>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          {tab === "leaderboard" && (
-            <section>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">COMMUNITY RANKINGS</div>
-                  <h1>Leaderboard</h1>
-                  <p className="sub">Live standings across all graded community assessments.</p>
-                </div>
-              </div>
-              <PointsLeaderboardPanel programId={profile.program_id ?? ""} />
-
-              <div className="panel">
-                {leaderboard.map((c, i) => (
-                  <div
-                    className="leader"
-                    key={c.id}
-                    style={
-                      c.id === profile.id
-                        ? { background: "#17243f", borderRadius: 10, padding: "12px 10px" }
-                        : undefined
-                    }
-                  >
-                    <div className="medal">{i === 0 ? "♛" : i + 1}</div>
-                    <div className="person">
-                      <div className="mini">{initials(c.full_name)}</div>
-                      <div>
-                        <strong>
-                          {c.full_name} {c.id === profile.id ? "(You)" : ""}
-                        </strong>
-                        <small className="muted" style={{ display: "block" }}>
-                          {c.rank_title} · {c.completed_assessments} assessments
-                        </small>
-                      </div>
-                    </div>
-                    <div className="progress">
-                      <span
-                        style={{
-                          width: `${Math.min(100, Math.round((c.points / maxPoints) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                    <div className="rank">{c.points} pts</div>
-                  </div>
-                ))}
-                {leaderboard.length === 0 && (
-                  <div className="empty">No ranked members yet.</div>
-                )}
-              </div>
-            </section>
-          )}
-
           {tab === "tasks" && (
             <section>
               <div className="page-head">
@@ -326,6 +179,7 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
               <CandidateTasksPanel />
             </section>
           )}
+
           {tab === "questions" && (
             <section>
               <div className="page-head">
@@ -333,14 +187,31 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
                   <div className="eyebrow">PRACTICE &amp; PROBLEM SOLVING</div>
                   <h1>Question Bank</h1>
                   <p className="sub">
-                    Solve practice questions from your program&apos;s question bank. Questions are read-only for candidates.
+                    Solve practice questions from your program&apos;s question bank. Earn 5 pts (Easy), 10 pts (Medium), or 15 pts (Hard).
                   </p>
                 </div>
-                <span className="pill">● Read-only</span>
+                <span className="pill">● {livePoints} pts total</span>
               </div>
               <CandidateQuestionBankPanel />
             </section>
           )}
+
+          {tab === "leaderboard" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">COMMUNITY RANKINGS</div>
+                  <h1>Leaderboard</h1>
+                  <p className="sub">
+                    Live standings combining Task points and Question Bank points.
+                  </p>
+                </div>
+                <span className="pill">● {livePoints} pts</span>
+              </div>
+              <PointsLeaderboardPanel programId={profile.program_id ?? ""} />
+            </section>
+          )}
+
           {tab === "chat" && (
             <section>
               <div className="page-head">
@@ -360,6 +231,7 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
               />
             </section>
           )}
+
           {tab === "live" && (
             <section>
               <div className="page-head">
