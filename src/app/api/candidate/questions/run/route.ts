@@ -6,6 +6,7 @@ import { getQuestionDifficultyPoints } from "@/lib/questionPoints";
 import { executeCode } from "@/lib/codeRunner";
 import { normalizeLanguageId } from "@/lib/languages";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -108,7 +109,49 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Write some code before running." }, { status: 400 });
   }
   if (code.length > 65536) {
-    return NextResponse.json({ error: "Code exceeds 64 KB size limit." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Code exceeds the 64 KB size limit." },
+      { status: 400 }
+    );
+  }
+  if (typeof body.customInput === "string" && body.customInput.length > 16384) {
+    return NextResponse.json(
+      { error: "Custom input exceeds the 16 KB size limit." },
+      { status: 400 }
+    );
+  }
+
+  // Per-user cooldown rate limit (4s for run, 8s for submit)
+  const cooldownMs = mode === "submit" ? 8000 : 4000;
+  const rl = checkRateLimit(`code-exec:${auth.profile.id}:${mode}`, 1, cooldownMs);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `Please wait ${rl.retryAfterSec}s before running again.` },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+    );
+  }
+
+  // Cross-instance DB cooldown for formal submissions (prevents serverless cold-start bypass)
+  if (mode === "submit") {
+    const dbCheck = createAdminClient();
+    const { data: recentSub } = await dbCheck
+      .from("question_submission_logs")
+      .select("created_at")
+      .eq("candidate_id", auth.profile.id)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (recentSub?.created_at) {
+      const elapsedMs = Date.now() - new Date(recentSub.created_at).getTime();
+      if (elapsedMs >= 0 && elapsedMs < 6000) {
+        const waitSec = Math.max(1, Math.ceil((6000 - elapsedMs) / 1000));
+        return NextResponse.json(
+          { error: `Submission cooldown active. Try again in ${waitSec}s.` },
+          { status: 429, headers: { "Retry-After": String(waitSec) } }
+        );
+      }
+    }
   }
 
   const admin = createAdminClient();

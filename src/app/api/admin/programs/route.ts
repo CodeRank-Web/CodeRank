@@ -22,7 +22,7 @@ export async function GET() {
       admin.from("programs").select("*").order("created_at", { ascending: true }),
       admin.from("profiles").select("program_id, role, status"),
       admin.from("questions").select("program_id"),
-      admin.from("tasks").select("program_id"),
+      admin.from("program_tasks").select("program_id"),
     ]);
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

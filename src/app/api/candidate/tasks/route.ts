@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApprovedUser } from "@/lib/auth";
 import { calculateTaskPoints } from "@/lib/tasks";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { syncCandidateProfilePoints } from "@/lib/points";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -254,6 +255,18 @@ export async function POST(request: Request) {
     }
 
     const buffer = Buffer.from(await uploadedFile.arrayBuffer());
+        const isValidZipHeader =
+          buffer.length >= 4 &&
+          buffer[0] === 0x50 &&
+          buffer[1] === 0x4b &&
+          ((buffer[2] === 0x03 && buffer[3] === 0x04) ||
+            (buffer[2] === 0x05 && buffer[3] === 0x06));
+        if (!isValidZipHeader) {
+          return NextResponse.json(
+            { error: "Invalid .zip archive: file signature mismatch." },
+            { status: 400 }
+          );
+        }
     // Check ZIP magic bytes: starts with "PK" (0x50 0x4B)
     if (buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
       return NextResponse.json(
@@ -308,6 +321,7 @@ export async function POST(request: Request) {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
+  await syncCandidateProfilePoints(auth.profile.id).catch(() => {});
   return NextResponse.json({
     status: "completed",
     delayMinutes: calc.delayMinutes,

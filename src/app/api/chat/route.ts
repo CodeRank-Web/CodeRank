@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { checkRateLimit, sanitizePlainText } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -89,6 +90,14 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const auth = await requireApprovedUser();
   if (auth.error) return auth.error;
+
+  const rl = checkRateLimit(`chat:${auth.profile.id}`, 5, 10_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: `You are sending messages too fast. Wait ${rl.retryAfterSec}s.` },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+    );
+  }
 
   let payload: { programId?: string; body?: string } = {};
   try {

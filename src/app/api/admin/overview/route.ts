@@ -10,7 +10,7 @@ export async function GET(request: Request) {
   const programId = new URL(request.url).searchParams.get("programId");
   const admin = createAdminClient();
 
-  let tasksQuery = admin.from("tasks").select("*").order("created_at", { ascending: false });
+  let tasksQuery = admin.from("program_tasks").select("*").order("created_at", { ascending: false });
   let questionsQuery = admin.from("questions").select("id, program_id");
   let assignmentsQuery = admin
     .from("task_assignments")
