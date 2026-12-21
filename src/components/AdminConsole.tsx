@@ -16,7 +16,6 @@ import type {
   Profile,
   Question,
   PlatformSettings,
-  FileSecurityScan,
 } from "@/lib/types";
 
 type AdminTab =
@@ -101,9 +100,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   const [questions, setQuestions] = useState<Question[]>([]);
   const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
-  const [securityScans, setSecurityScans] = useState<FileSecurityScan[]>([]);
-  const [vtConfigured, setVtConfigured] = useState(false);
-  const [standaloneScanStatus, setStandaloneScanStatus] = useState("Select any file to run a VirusTotal + McAfee malware check");
 
   // Manual Question Form state
   const [qTitle, setQTitle] = useState("");
@@ -116,7 +112,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   const [qTestCases, setQTestCases] = useState<
     Array<{ stdin: string; expected_stdout: string; weight: number; is_hidden: boolean }>
   >([{ stdin: "", expected_stdout: "", weight: 2, is_hidden: true }]);
-  const [uploadStatus, setUploadStatus] = useState("No file selected");
 
   const notify = useCallback((text: string, isError = false) => {
     setToastMsg({ text, isError });
@@ -126,17 +121,13 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   const refreshAll = useCallback(async () => {
     try {
       const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
-      const [progR, ovR, candR, qR, aR, wR, subR, lbR, setR, secR] = await Promise.all([
+      const [progR, ovR, candR, qR, lbR, setR] = await Promise.all([
         fetch("/api/admin/programs"),
         fetch(`/api/admin/overview${qs}`),
         fetch(`/api/admin/candidates${qs}`),
         fetch(`/api/admin/questions${qs}`),
-        fetch(`/api/admin/assessments${qs}`),
-        fetch(`/api/admin/windows${qs}`),
-        fetch(`/api/admin/submissions${qs}`),
         fetch(`/api/leaderboard${qs}`),
         fetch("/api/admin/settings"),
-        fetch("/api/admin/security/scans"),
       ]);
       if (progR.ok) {
         const progList: Program[] = (await progR.json()).programs ?? [];
@@ -147,11 +138,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
       if (qR.ok) setQuestions((await qR.json()).questions ?? []);
       if (lbR.ok) setLeaderboard((await lbR.json()).leaderboard ?? []);
       if (setR.ok) setSettings((await setR.json()).settings ?? null);
-      if (secR.ok) {
-        const secData = await secR.json();
-        setSecurityScans(secData.scans ?? []);
-        setVtConfigured(Boolean(secData.vtConfigured));
-      }
     } catch {
       notify("Failed to load workspace data.", true);
     }
@@ -252,143 +238,10 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     refreshAll();
   }
 
-  async function parseResponseSafely(res: Response) {
-    const raw = await res.text();
-    try {
-      return JSON.parse(raw);
-    } catch {
-      if (res.status === 413) {
-        return { error: "File exceeds Vercel's 4.5 MB direct upload limit." };
-      }
-      if (res.status === 504) {
-        return { error: "Server timed out while scanning. Click Re-check in the log below." };
-      }
-      return { error: raw.slice(0, 180) || `Request failed (HTTP ${res.status})` };
-    }
-  }
 
-  async function computeClientHashAndHeader(file: File) {
-    const buf = await file.arrayBuffer();
-    const digest = await crypto.subtle.digest("SHA-256", buf);
-    const sha256 = Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-    const headerBytes = new Uint8Array(buf.slice(0, 64));
-    const headerHex = Array.from(headerBytes)
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("");
-    return { sha256, headerHex };
-  }
 
-  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      if (file.size > 4 * 1024 * 1024) {
-        const msg = `File is ${(file.size / (1024 * 1024)).toFixed(1)} MB. Direct uploads on Vercel Hobby are limited to 4 MB.`;
-        setUploadStatus(`Error: ${msg}`);
-        return notify(msg, true);
-      }
-      setUploadStatus(`Scanning ${file.name} (magic bytes + VirusTotal/McAfee)...`);
-      const targetProgramId = activeProgramId || programs[0]?.id || "";
-      const fd = new FormData();
-      fd.append("file", file);
-      if (targetProgramId) fd.append("program_id", targetProgramId);
-      const res = await fetch("/api/admin/questions/upload", { method: "POST", body: fd });
-      const data = await parseResponseSafely(res);
-      if (!res.ok) {
-        setUploadStatus(`Blocked: ${data.error || "Upload blocked"}`);
-        refreshAll();
-        return notify(data.error || "Upload blocked", true);
-      }
-      const sec = data.security;
-      const secLabel = sec
-        ? ` · Security: ${String(sec.verdict).toUpperCase()}${
-            sec.totalEngines ? ` (${sec.maliciousCount}/${sec.totalEngines} engines)` : ""
-          }${sec.cached ? " [cached]" : ""}${sec.mcafeeResult ? ` · ${sec.mcafeeResult}` : ""}`
-        : "";
-      const extra = data.importedCount > 0 ? ` · Imported ${data.importedCount} CSV questions` : "";
-      setUploadStatus(`Stored: ${data.storagePath}${extra}${secLabel}`);
-      notify(`Verified & uploaded ${file.name}${extra}`);
-      refreshAll();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Upload failed";
-      setUploadStatus(`Error: ${msg}`);
-      notify(msg, true);
-    } finally {
-      e.target.value = "";
-    }
-  }
 
-  async function handleStandaloneScan(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      let res: Response;
-      if (file.size > 4 * 1024 * 1024) {
-        const mb = (file.size / (1024 * 1024)).toFixed(1);
-        setStandaloneScanStatus(
-          `Hashing ${file.name} (${mb} MB) locally & checking VirusTotal/McAfee...`
-        );
-        const { sha256, headerHex } = await computeClientHashAndHeader(file);
-        res = await fetch("/api/admin/security/scans", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode: "hash",
-            sha256,
-            headerHex,
-            fileName: file.name,
-            fileSize: file.size,
-            mimeType: file.type || "application/octet-stream",
-          }),
-        });
-      } else {
-        setStandaloneScanStatus(`Scanning ${file.name} via VirusTotal (70+ engines incl. McAfee)...`);
-        const fd = new FormData();
-        fd.append("file", file);
-        res = await fetch("/api/admin/security/scans", { method: "POST", body: fd });
-      }
 
-      const data = await parseResponseSafely(res);
-      if (!res.ok) {
-        const msg = data.blockedReason || data.error || "Threat detected";
-        setStandaloneScanStatus(`BLOCKED: ${msg}`);
-        notify(msg, true);
-        refreshAll();
-        return;
-      }
-      const s = data.scan as FileSecurityScan | undefined;
-      const summary = s
-        ? `${s.file_name}: ${s.verdict.toUpperCase()}${
-            s.total_engines > 0 ? ` (${s.malicious_count}/${s.total_engines} engines)` : ""
-          }${s.mcafee_result ? ` · ${s.mcafee_result}` : ""}${
-            data.cached ? " · SHA-256 cache hit" : ""
-          }${data.note ? ` · ${data.note}` : ""}`
-        : "Scan completed.";
-      setStandaloneScanStatus(summary);
-      notify(summary);
-      refreshAll();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Scan request failed";
-      setStandaloneScanStatus(`Error: ${msg}`);
-      notify(msg, true);
-    } finally {
-      e.target.value = "";
-    }
-  }
-
-  async function handleRefreshScan(scanId: string) {
-    const res = await fetch("/api/admin/security/scans", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scanId }),
-    });
-    const data = await res.json();
-    if (!res.ok) return notify(data.error || "Refresh failed", true);
-    notify(`Scan status: ${data.scan?.verdict ?? "updated"}`);
-    refreshAll();
-  }
 
   async function handleCreateQuestion() {
     if (!qTitle.trim() || !qStatement.trim()) {
@@ -894,24 +747,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                 defaultProgramId={activeProgramId}
                 onUploaded={() => { refreshAll(); }}
               />
-
-
-              <div className="panel">
-                <h3>Upload a question file or CSV sheet</h3>
-                <p className="hint">
-                  PDF/DOCX files are stored in Supabase Storage. CSV files with headers{" "}
-                  <code>title,difficulty,statement,points,sample_input,sample_output</code> are automatically imported into the bank.
-                </p>
-                <div className="upload">
-                  ⇧<br />
-                  <strong>Choose a question file</strong>
-                  <br />
-                  <small>CSV (auto-imports), PDF, DOCX · Max 20 MB</small>
-                  <br />
-                  <input type="file" accept=".csv,.pdf,.doc,.docx" onChange={handleFileUpload} />
-                </div>
-                <div className="muted" style={{ marginTop: 9, fontSize: 12 }}>{uploadStatus}</div>
-              </div>
 
               <div className="panel">
                 <h3>Create question manually</h3>
