@@ -296,7 +296,7 @@ async function runViaWandbox(
   if (!compiler) return null;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 16000);
+  const timer = setTimeout(() => controller.abort(), 8000);
   try {
     const res = await fetch("https://wandbox.org/api/compile.json", {
       method: "POST",

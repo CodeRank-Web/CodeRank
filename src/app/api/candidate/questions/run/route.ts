@@ -8,15 +8,12 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 interface TestCase {
   input: string;
   expectedOutput: string;
   isHidden?: boolean;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function parseTestCases(raw: unknown): TestCase[] {
@@ -180,15 +177,25 @@ export async function POST(request: Request) {
 
   const capturedOutputs: string[] = [];
   const capturedErrors: string[] = [];
-  let visibleIndex = 0;
 
-  for (let i = 0; i < allCases.length; i += 1) {
-    if (i > 0 && language !== "javascript") {
-      await sleep(200);
+  // Run up to 10 test cases in parallel per batch
+  const CONCURRENCY = 10;
+  const execResults: Array<Awaited<ReturnType<typeof executeCode>>> = new Array(allCases.length);
+
+  for (let start = 0; start < allCases.length; start += CONCURRENCY) {
+    const batch = allCases.slice(start, start + CONCURRENCY);
+    const batchResults = await Promise.all(
+      batch.map((tc) => executeCode(language, code, tc.input))
+    );
+    for (let j = 0; j < batchResults.length; j += 1) {
+      execResults[start + j] = batchResults[j];
     }
+  }
 
+  let visibleIndex = 0;
+  for (let i = 0; i < allCases.length; i += 1) {
     const tc = allCases[i];
-    const exec = await executeCode(language, code, tc.input);
+    const exec = execResults[i];
     if (exec.infraError) {
       return NextResponse.json(
         {
