@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, type FormEvent } from "react";
 import {
   LiveKitRoom,
   VideoConference,
@@ -8,11 +8,7 @@ import {
   useLocalParticipant,
   useRoomContext,
 } from "@livekit/components-react";
-import {
-  Room,
-  RoomEvent,
-  VideoPresets,
-} from "livekit-client";
+import { Room, RoomEvent, VideoPresets } from "livekit-client";
 import "@livekit/components-styles";
 import type { Program } from "@/lib/types";
 
@@ -21,6 +17,10 @@ interface LiveRoomPanelProps {
   programs?: Program[];
   defaultProgramId?: string;
   defaultProgramName?: string;
+  autoJoin?: boolean;
+  initialRoomKind?: "program" | "review";
+  initialRoomSlug?: string;
+  isPopup?: boolean;
 }
 
 interface SessionState {
@@ -28,16 +28,83 @@ interface SessionState {
   url: string;
   roomName: string;
   roomLabel: string;
+  participantName: string;
+  role: string;
 }
 
-function RoomControlsBar({
-  onLeave,
+interface RaisedHand {
+  identity: string;
+  name: string;
+  raisedAt: number;
+}
+
+interface QAItem {
+  id: string;
+  authorId: string;
+  authorName: string;
+  text: string;
+  createdAt: number;
+  upvoters: string[];
+  answered: boolean;
+}
+
+interface PollOption {
+  id: string;
+  label: string;
+}
+
+interface PollItem {
+  id: string;
+  question: string;
+  createdBy: string;
+  createdAt: number;
+  closed: boolean;
+  options: PollOption[];
+  votes: Record<string, string>; // voterIdentity -> optionId
+}
+
+type MeetPacket =
+  | { type: "HAND_TOGGLE"; identity: string; name: string; raised: boolean; raisedAt: number }
+  | { type: "HAND_LOWER_ALL" }
+  | { type: "QA_ASK"; item: QAItem }
+  | { type: "QA_UPVOTE"; questionId: string; voterId: string }
+  | { type: "QA_ANSWER"; questionId: string; answered: boolean }
+  | { type: "QA_DELETE"; questionId: string }
+  | { type: "POLL_CREATE"; poll: PollItem }
+  | { type: "POLL_VOTE"; pollId: string; optionId: string; voterId: string }
+  | { type: "POLL_CLOSE"; pollId: string }
+  | { type: "SYNC_REQUEST"; requesterId: string }
+  | {
+      type: "SYNC_STATE";
+      raisedHands: RaisedHand[];
+      questions: QAItem[];
+      polls: PollItem[];
+    };
+
+const MEET_TOPIC = "coderank_meet";
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function makeId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function MeetWorkspace({
+  isAdmin,
   isFullscreen,
+  isPopup,
+  onLeave,
   onToggleFullscreen,
+  onPopOut,
+  containerRef,
 }: {
-  onLeave: () => void;
+  isAdmin: boolean;
   isFullscreen: boolean;
+  isPopup: boolean;
+  onLeave: () => void;
   onToggleFullscreen: () => void;
+  onPopOut: () => void;
+  containerRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const room = useRoomContext();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled, isScreenShareEnabled } =
@@ -50,6 +117,193 @@ function RoomControlsBar({
   const [busy, setBusy] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Google Meet interactive state
+  const [sideTab, setSideTab] = useState<"none" | "qa" | "polls">("none");
+  const [raisedHands, setRaisedHands] = useState<RaisedHand[]>([]);
+  const [questions, setQuestions] = useState<QAItem[]>([]);
+  const [polls, setPolls] = useState<PollItem[]>([]);
+
+  // Q&A composer
+  const [qaDraft, setQaDraft] = useState("");
+
+  // Poll creator
+  const [pollQuestion, setPollQuestion] = useState("");
+  const [pollOptions, setPollOptions] = useState<string[]>(["", ""]);
+  const [showPollForm, setShowPollForm] = useState(false);
+
+  // Keep latest state in refs for SYNC_STATE responses
+  const handsRef = useRef<RaisedHand[]>([]);
+  const qaRef = useRef<QAItem[]>([]);
+  const pollsRef = useRef<PollItem[]>([]);
+  handsRef.current = raisedHands;
+  qaRef.current = questions;
+  pollsRef.current = polls;
+
+  const myId = localParticipant.identity || "";
+  const myName = localParticipant.name || myId || "Participant";
+  const myHandRaised = raisedHands.some((h) => h.identity === myId);
+
+  const sendPacket = useCallback(
+    async (packet: MeetPacket) => {
+      try {
+        const bytes = textEncoder.encode(JSON.stringify(packet));
+        await localParticipant.publishData(bytes, { reliable: true, topic: MEET_TOPIC });
+      } catch {
+        // Ignore if room is still connecting
+      }
+    },
+    [localParticipant]
+  );
+
+  const applyPacket = useCallback(
+    (pkt: MeetPacket) => {
+      switch (pkt.type) {
+        case "HAND_TOGGLE":
+          setRaisedHands((prev) => {
+            const without = prev.filter((h) => h.identity !== pkt.identity);
+            if (!pkt.raised) return without;
+            return [...without, { identity: pkt.identity, name: pkt.name, raisedAt: pkt.raisedAt }].sort(
+              (a, b) => a.raisedAt - b.raisedAt
+            );
+          });
+          break;
+        case "HAND_LOWER_ALL":
+          setRaisedHands([]);
+          break;
+        case "QA_ASK":
+          setQuestions((prev) =>
+            prev.some((q) => q.id === pkt.item.id) ? prev : [...prev, pkt.item]
+          );
+          break;
+        case "QA_UPVOTE":
+          setQuestions((prev) =>
+            prev.map((q) => {
+              if (q.id !== pkt.questionId) return q;
+              const hasVoted = q.upvoters.includes(pkt.voterId);
+              return {
+                ...q,
+                upvoters: hasVoted
+                  ? q.upvoters.filter((v) => v !== pkt.voterId)
+                  : [...q.upvoters, pkt.voterId],
+              };
+            })
+          );
+          break;
+        case "QA_ANSWER":
+          setQuestions((prev) =>
+            prev.map((q) =>
+              q.id === pkt.questionId ? { ...q, answered: pkt.answered } : q
+            )
+          );
+          break;
+        case "QA_DELETE":
+          setQuestions((prev) => prev.filter((q) => q.id !== pkt.questionId));
+          break;
+        case "POLL_CREATE":
+          setPolls((prev) =>
+            prev.some((p) => p.id === pkt.poll.id) ? prev : [pkt.poll, ...prev]
+          );
+          break;
+        case "POLL_VOTE":
+          setPolls((prev) =>
+            prev.map((p) => {
+              if (p.id !== pkt.pollId || p.closed) return p;
+              return {
+                ...p,
+                votes: { ...p.votes, [pkt.voterId]: pkt.optionId },
+              };
+            })
+          );
+          break;
+        case "POLL_CLOSE":
+          setPolls((prev) =>
+            prev.map((p) => (p.id === pkt.pollId ? { ...p, closed: true } : p))
+          );
+          break;
+        case "SYNC_REQUEST":
+          if (
+            handsRef.current.length > 0 ||
+            qaRef.current.length > 0 ||
+            pollsRef.current.length > 0
+          ) {
+            sendPacket({
+              type: "SYNC_STATE",
+              raisedHands: handsRef.current,
+              questions: qaRef.current,
+              polls: pollsRef.current,
+            });
+          }
+          break;
+        case "SYNC_STATE":
+          setRaisedHands((prev) => {
+            const map = new Map(prev.map((h) => [h.identity, h]));
+            for (const h of pkt.raisedHands) map.set(h.identity, h);
+            return Array.from(map.values()).sort((a, b) => a.raisedAt - b.raisedAt);
+          });
+          setQuestions((prev) => {
+            const map = new Map(prev.map((q) => [q.id, q]));
+            for (const q of pkt.questions) map.set(q.id, q);
+            return Array.from(map.values());
+          });
+          setPolls((prev) => {
+            const map = new Map(prev.map((p) => [p.id, p]));
+            for (const p of pkt.polls) map.set(p.id, p);
+            return Array.from(map.values()).sort((a, b) => b.createdAt - a.createdAt);
+          });
+          break;
+      }
+    },
+    [sendPacket]
+  );
+
+  // Listen for LiveKit DataChannel messages and disconnects
+  useEffect(() => {
+    const handleData = (
+      payload: Uint8Array,
+      _participant?: unknown,
+      _kind?: unknown,
+      topic?: string
+    ) => {
+      if (topic && topic !== MEET_TOPIC) return;
+      try {
+        const parsed = JSON.parse(textDecoder.decode(payload)) as MeetPacket;
+        if (parsed && typeof parsed.type === "string") {
+          applyPacket(parsed);
+        }
+      } catch {
+        // Ignore non-Meet data packets
+      }
+    };
+
+    const handleDisconnectedParticipant = (participant: { identity: string }) => {
+      setRaisedHands((prev) => prev.filter((h) => h.identity !== participant.identity));
+    };
+
+    const handleConnected = () => {
+      if (localParticipant.identity) {
+        sendPacket({ type: "SYNC_REQUEST", requesterId: localParticipant.identity });
+      }
+    };
+
+    room.on(RoomEvent.DataReceived, handleData);
+    room.on(RoomEvent.ParticipantDisconnected, handleDisconnectedParticipant);
+    room.on(RoomEvent.Connected, handleConnected);
+
+    // Request current state shortly after mount in case room is already connected
+    const syncTimer = setTimeout(() => {
+      if (room.state === "connected" && localParticipant.identity) {
+        sendPacket({ type: "SYNC_REQUEST", requesterId: localParticipant.identity });
+      }
+    }, 900);
+
+    return () => {
+      clearTimeout(syncTimer);
+      room.off(RoomEvent.DataReceived, handleData);
+      room.off(RoomEvent.ParticipantDisconnected, handleDisconnectedParticipant);
+      room.off(RoomEvent.Connected, handleConnected);
+    };
+  }, [room, localParticipant, applyPacket, sendPacket]);
+
   const refreshDevices = useCallback(async () => {
     try {
       const mics = await Room.getLocalDevices("audioinput");
@@ -57,7 +311,7 @@ function RoomControlsBar({
       setAudioInputs(mics);
       setVideoInputs(cams);
     } catch {
-      // Devices list may require permission grant first
+      // Permissions may not be granted yet
     }
   }, []);
 
@@ -123,6 +377,140 @@ function RoomControlsBar({
     }
   }
 
+  async function togglePiP() {
+    setErrorMsg(null);
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        return;
+      }
+      const videos = Array.from(
+        containerRef.current?.querySelectorAll("video") ?? []
+      ).filter((v) => v.readyState >= 2 && v.videoWidth > 0);
+
+      if (videos.length === 0) {
+        setErrorMsg("Turn on a camera or screen share first to use Floating Video PiP.");
+        return;
+      }
+      // Prefer the largest visible video element (e.g., screen share or active speaker)
+      const target = videos.sort((a, b) => b.videoWidth * b.videoHeight - a.videoWidth * a.videoHeight)[0];
+      if (typeof target.requestPictureInPicture === "function") {
+        await target.requestPictureInPicture();
+      } else {
+        setErrorMsg("Picture-in-Picture is not supported in this browser. Use Pop-out Window instead.");
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Could not open Picture-in-Picture.");
+    }
+  }
+
+  async function toggleHand() {
+    if (!myId) return;
+    const pkt: MeetPacket = {
+      type: "HAND_TOGGLE",
+      identity: myId,
+      name: myName,
+      raised: !myHandRaised,
+      raisedAt: Date.now(),
+    };
+    applyPacket(pkt);
+    await sendPacket(pkt);
+  }
+
+  async function lowerHand(identity: string, name: string) {
+    const pkt: MeetPacket = {
+      type: "HAND_TOGGLE",
+      identity,
+      name,
+      raised: false,
+      raisedAt: Date.now(),
+    };
+    applyPacket(pkt);
+    await sendPacket(pkt);
+  }
+
+  async function lowerAllHands() {
+    const pkt: MeetPacket = { type: "HAND_LOWER_ALL" };
+    applyPacket(pkt);
+    await sendPacket(pkt);
+  }
+
+  async function handleAskQuestion(e: FormEvent) {
+    e.preventDefault();
+    const text = qaDraft.trim();
+    if (!text || !myId) return;
+    const item: QAItem = {
+      id: makeId(),
+      authorId: myId,
+      authorName: myName,
+      text,
+      createdAt: Date.now(),
+      upvoters: [],
+      answered: false,
+    };
+    const pkt: MeetPacket = { type: "QA_ASK", item };
+    applyPacket(pkt);
+    await sendPacket(pkt);
+    setQaDraft("");
+  }
+
+  async function handleUpvoteQuestion(questionId: string) {
+    if (!myId) return;
+    const pkt: MeetPacket = { type: "QA_UPVOTE", questionId, voterId: myId };
+    applyPacket(pkt);
+    await sendPacket(pkt);
+  }
+
+  async function handleToggleAnswered(q: QAItem) {
+    const pkt: MeetPacket = { type: "QA_ANSWER", questionId: q.id, answered: !q.answered };
+    applyPacket(pkt);
+    await sendPacket(pkt);
+  }
+
+  async function handleDeleteQuestion(questionId: string) {
+    const pkt: MeetPacket = { type: "QA_DELETE", questionId };
+    applyPacket(pkt);
+    await sendPacket(pkt);
+  }
+
+  async function handleCreatePoll(e: FormEvent) {
+    e.preventDefault();
+    const q = pollQuestion.trim();
+    const cleanOpts = pollOptions.map((o) => o.trim()).filter(Boolean);
+    if (!q || cleanOpts.length < 2) {
+      setErrorMsg("Enter a poll question and at least 2 options.");
+      return;
+    }
+    const poll: PollItem = {
+      id: makeId(),
+      question: q,
+      createdBy: myName,
+      createdAt: Date.now(),
+      closed: false,
+      options: cleanOpts.map((label) => ({ id: makeId(), label })),
+      votes: {},
+    };
+    const pkt: MeetPacket = { type: "POLL_CREATE", poll };
+    applyPacket(pkt);
+    await sendPacket(pkt);
+    setPollQuestion("");
+    setPollOptions(["", ""]);
+    setShowPollForm(false);
+  }
+
+  async function handleVotePoll(pollId: string, optionId: string) {
+    if (!myId) return;
+    const pkt: MeetPacket = { type: "POLL_VOTE", pollId, optionId, voterId: myId };
+    applyPacket(pkt);
+    await sendPacket(pkt);
+  }
+
+  async function handleClosePoll(pollId: string) {
+    const pkt: MeetPacket = { type: "POLL_CLOSE", pollId };
+    applyPacket(pkt);
+    await sendPacket(pkt);
+  }
+
   async function switchMic(deviceId: string) {
     setSelectedMic(deviceId);
     if (!deviceId) return;
@@ -135,112 +523,655 @@ function RoomControlsBar({
     await room.switchActiveDevice("videoinput", deviceId);
   }
 
+  const unansweredCount = questions.filter((q) => !q.answered).length;
+  const openPollsCount = polls.filter((p) => !p.closed).length;
+
+  const sortedQuestions = [...questions].sort((a, b) => {
+    if (a.answered !== b.answered) return a.answered ? 1 : -1;
+    if (b.upvoters.length !== a.upvoters.length) return b.upvoters.length - a.upvoters.length;
+    return a.createdAt - b.createdAt;
+  });
+
+  const stageHeight = isFullscreen || isPopup ? "calc(100vh - 150px)" : 540;
+
   return (
-    <div
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        gap: 10,
-        alignItems: "center",
-        justifyContent: "space-between",
-        padding: "12px 14px",
-        background: "#0c1425",
-        border: "1px solid var(--line)",
-        borderRadius: 12,
-        marginBottom: 12,
-      }}
-    >
-      <div className="actions" style={{ flexWrap: "wrap" }}>
-        <button
-          className={`btn small ${isMicrophoneEnabled ? "success" : "secondary"}`}
-          disabled={busy === "mic"}
-          onClick={toggleMic}
-        >
-          {isMicrophoneEnabled ? "🎙 Mic On" : "🔇 Mic Muted"}
-        </button>
-        <button
-          className={`btn small ${isCameraEnabled ? "success" : "secondary"}`}
-          disabled={busy === "cam"}
-          onClick={toggleCam}
-        >
-          {isCameraEnabled ? "📹 Camera On" : "📷 Camera Off"}
-        </button>
-        <button
-          className={`btn small ${isScreenShareEnabled ? "" : "secondary"}`}
-          disabled={busy === "screen"}
-          onClick={toggleScreenShare}
-        >
-          {isScreenShareEnabled ? "⏹ Stop Sharing" : "🖥 Share Screen (1080p)"}
-        </button>
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      {/* Google Meet Controls Bar */}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 8,
+          alignItems: "center",
+          justifyContent: "space-between",
+          padding: "10px 12px",
+          background: "#0c1425",
+          borderBottom: "1px solid var(--line)",
+        }}
+      >
+        {/* Left: Core AV & Meet Activity Buttons */}
+        <div className="actions" style={{ flexWrap: "wrap", gap: 6 }}>
+          <button
+            className={`btn small ${isMicrophoneEnabled ? "success" : "secondary"}`}
+            disabled={busy === "mic"}
+            onClick={toggleMic}
+          >
+            {isMicrophoneEnabled ? "🎙 Mic On" : "🔇 Mic Off"}
+          </button>
+          <button
+            className={`btn small ${isCameraEnabled ? "success" : "secondary"}`}
+            disabled={busy === "cam"}
+            onClick={toggleCam}
+          >
+            {isCameraEnabled ? "📹 Cam On" : "📷 Cam Off"}
+          </button>
+          <button
+            className={`btn small ${isScreenShareEnabled ? "" : "secondary"}`}
+            disabled={busy === "screen"}
+            onClick={toggleScreenShare}
+          >
+            {isScreenShareEnabled ? "⏹ Stop Share" : "🖥 Share 1080p"}
+          </button>
+
+          <button
+            className={`btn small ${myHandRaised ? "" : "secondary"}`}
+            onClick={toggleHand}
+            style={myHandRaised ? { background: "#d97706", color: "#fff" } : undefined}
+          >
+            {myHandRaised ? "✋ Lower Hand" : "✋ Raise Hand"}
+            {raisedHands.length > 0 ? ` (${raisedHands.length})` : ""}
+          </button>
+
+          <button
+            className={`btn small ${sideTab === "qa" ? "" : "secondary"}`}
+            onClick={() => setSideTab((prev) => (prev === "qa" ? "none" : "qa"))}
+          >
+            ❓ Q&amp;A{unansweredCount > 0 ? ` (${unansweredCount})` : ""}
+          </button>
+
+          <button
+            className={`btn small ${sideTab === "polls" ? "" : "secondary"}`}
+            onClick={() => setSideTab((prev) => (prev === "polls" ? "none" : "polls"))}
+          >
+            📊 Polls{openPollsCount > 0 ? ` (${openPollsCount})` : ""}
+          </button>
+        </div>
+
+        {/* Right: Device Pickers, Window Modes & Leave */}
+        <div className="actions" style={{ flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+          {audioInputs.length > 0 && (
+            <select
+              aria-label="Microphone device"
+              value={selectedMic}
+              onChange={(e) => switchMic(e.target.value)}
+              style={{
+                background: "#080d18",
+                color: "var(--text)",
+                border: "1px solid var(--line)",
+                borderRadius: 8,
+                padding: "5px 8px",
+                fontSize: 12,
+                maxWidth: 150,
+              }}
+            >
+              <option value="">Default mic</option>
+              {audioInputs.map((d, idx) => (
+                <option key={d.deviceId || idx} value={d.deviceId}>
+                  {d.label || `Mic ${idx + 1}`}
+                </option>
+              ))}
+            </select>
+          )}
+          {videoInputs.length > 0 && (
+            <select
+              aria-label="Camera device"
+              value={selectedCam}
+              onChange={(e) => switchCam(e.target.value)}
+              style={{
+                background: "#080d18",
+                color: "var(--text)",
+                border: "1px solid var(--line)",
+                borderRadius: 8,
+                padding: "5px 8px",
+                fontSize: 12,
+                maxWidth: 150,
+              }}
+            >
+              <option value="">Default cam</option>
+              {videoInputs.map((d, idx) => (
+                <option key={d.deviceId || idx} value={d.deviceId}>
+                  {d.label || `Cam ${idx + 1}`}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button className="btn secondary small" onClick={togglePiP} title="Floating Video Picture-in-Picture">
+            📺 PiP
+          </button>
+
+          {!isPopup && (
+            <button className="btn secondary small" onClick={onPopOut} title="Open call in a separate pop-out window">
+              ⧉ Pop-out
+            </button>
+          )}
+
+          <button className="btn secondary small" onClick={onToggleFullscreen}>
+            {isFullscreen ? "✕ Exit Full" : "⛶ Full Screen"}
+          </button>
+
+          <button className="btn danger small" onClick={onLeave}>
+            Leave
+          </button>
+        </div>
+
+        {errorMsg && (
+          <div style={{ width: "100%", color: "#fda4af", fontSize: 12, marginTop: 2 }}>
+            {errorMsg}
+          </div>
+        )}
       </div>
 
-      <div className="actions" style={{ flexWrap: "wrap", alignItems: "center" }}>
-        {audioInputs.length > 0 && (
-          <select
-            aria-label="Microphone device"
-            value={selectedMic}
-            onChange={(e) => switchMic(e.target.value)}
-            style={{
-              background: "#080d18",
-              color: "var(--text)",
-              border: "1px solid var(--line)",
-              borderRadius: 8,
-              padding: "6px 10px",
-              fontSize: 12,
-              maxWidth: 190,
-            }}
-          >
-            <option value="">Default mic</option>
-            {audioInputs.map((d, idx) => (
-              <option key={d.deviceId || idx} value={d.deviceId}>
-                {d.label || `Mic ${idx + 1}`}
-              </option>
-            ))}
-          </select>
-        )}
-        {videoInputs.length > 0 && (
-          <select
-            aria-label="Camera device"
-            value={selectedCam}
-            onChange={(e) => switchCam(e.target.value)}
-            style={{
-              background: "#080d18",
-              color: "var(--text)",
-              border: "1px solid var(--line)",
-              borderRadius: 8,
-              padding: "6px 10px",
-              fontSize: 12,
-              maxWidth: 190,
-            }}
-          >
-            <option value="">Default camera</option>
-            {videoInputs.map((d, idx) => (
-              <option key={d.deviceId || idx} value={d.deviceId}>
-                {d.label || `Camera ${idx + 1}`}
-              </option>
-            ))}
-          </select>
-        )}
-        <button className="btn secondary small" onClick={onToggleFullscreen}>
-          {isFullscreen ? "✕ Exit Full Screen" : "⛶ Full Screen"}
-        </button>
-        <button className="btn danger small" onClick={onLeave}>
-          Leave room
-        </button>
-      </div>
-
-      {errorMsg && (
+      {/* Live Raised Hands Queue Banner */}
+      {raisedHands.length > 0 && (
         <div
           style={{
-            width: "100%",
-            color: "var(--rose)",
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 8,
+            alignItems: "center",
+            justifyContent: "space-between",
+            padding: "8px 14px",
+            background: "rgba(217, 119, 6, 0.16)",
+            borderBottom: "1px solid rgba(245, 158, 11, 0.35)",
             fontSize: 12,
-            marginTop: 4,
           }}
         >
-          {errorMsg}
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            <strong style={{ color: "#fcd34d" }}>✋ Raised Hands ({raisedHands.length}):</strong>
+            {raisedHands.map((h, idx) => (
+              <span
+                key={h.identity}
+                className="pill"
+                style={{
+                  background: "rgba(245, 158, 11, 0.2)",
+                  color: "#fef3c7",
+                  borderColor: "rgba(245, 158, 11, 0.45)",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                {idx + 1}. {h.name}
+                {(isAdmin || h.identity === myId) && (
+                  <button
+                    type="button"
+                    onClick={() => lowerHand(h.identity, h.name)}
+                    title="Lower hand"
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: "#fef3c7",
+                      cursor: "pointer",
+                      padding: 0,
+                      fontSize: 11,
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+
+          {isAdmin && (
+            <button type="button" className="btn secondary small" onClick={lowerAllHands}>
+              Lower all
+            </button>
+          )}
         </div>
       )}
+
+      {/* Main Stage + Optional Google Meet Side Drawer (Q&A / Polls) */}
+      <div
+        style={{
+          display: "flex",
+          flex: 1,
+          minHeight: 0,
+          height: stageHeight,
+          position: "relative",
+        }}
+      >
+        <div style={{ flex: 1, minWidth: 0, height: "100%" }}>
+          <VideoConference />
+        </div>
+
+        {sideTab !== "none" && (
+          <aside
+            style={{
+              width: 340,
+              maxWidth: "100%",
+              height: "100%",
+              background: "#0c1425",
+              borderLeft: "1px solid var(--line)",
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
+            }}
+          >
+            {/* Side Drawer Header */}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "10px 12px",
+                borderBottom: "1px solid var(--line)",
+              }}
+            >
+              <div className="actions" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className={`btn small ${sideTab === "qa" ? "" : "secondary"}`}
+                  onClick={() => setSideTab("qa")}
+                >
+                  Q&amp;A ({questions.length})
+                </button>
+                <button
+                  type="button"
+                  className={`btn small ${sideTab === "polls" ? "" : "secondary"}`}
+                  onClick={() => setSideTab("polls")}
+                >
+                  Polls ({polls.length})
+                </button>
+              </div>
+              <button
+                type="button"
+                className="btn secondary small"
+                onClick={() => setSideTab("none")}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Q&A Drawer Body */}
+            {sideTab === "qa" && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  flex: 1,
+                  minHeight: 0,
+                  padding: 12,
+                  gap: 10,
+                }}
+              >
+                <div
+                  style={{
+                    flex: 1,
+                    overflowY: "auto",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  {sortedQuestions.length === 0 ? (
+                    <div className="empty" style={{ fontSize: 12 }}>
+                      No questions yet. Ask a question below!
+                    </div>
+                  ) : (
+                    sortedQuestions.map((q) => {
+                      const iUpvoted = q.upvoters.includes(myId);
+                      return (
+                        <div
+                          key={q.id}
+                          style={{
+                            padding: 10,
+                            borderRadius: 10,
+                            background: q.answered ? "rgba(34, 197, 94, 0.08)" : "#080d18",
+                            border: q.answered
+                              ? "1px solid rgba(34, 197, 94, 0.35)"
+                              : "1px solid var(--line)",
+                            fontSize: 12,
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: 6,
+                              marginBottom: 4,
+                            }}
+                          >
+                            <strong>{q.authorName}</strong>
+                            <small className="muted">
+                              {new Date(q.createdAt).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </small>
+                          </div>
+                          <div style={{ color: "#e6edf7", lineHeight: 1.45, marginBottom: 8 }}>
+                            {q.text}
+                          </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              flexWrap: "wrap",
+                              gap: 6,
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                            }}
+                          >
+                            <button
+                              type="button"
+                              className={`btn small ${iUpvoted ? "" : "secondary"}`}
+                              onClick={() => handleUpvoteQuestion(q.id)}
+                              style={{ padding: "3px 8px", fontSize: 11 }}
+                            >
+                              ▲ {q.upvoters.length}
+                            </button>
+
+                            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                              {q.answered && (
+                                <span style={{ color: "#86efac", fontWeight: 600 }}>
+                                  ✓ Answered
+                                </span>
+                              )}
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  className="btn secondary small"
+                                  onClick={() => handleToggleAnswered(q)}
+                                  style={{ padding: "3px 8px", fontSize: 11 }}
+                                >
+                                  {q.answered ? "Reopen" : "Mark Answered"}
+                                </button>
+                              )}
+                              {(isAdmin || q.authorId === myId) && (
+                                <button
+                                  type="button"
+                                  className="btn danger small"
+                                  onClick={() => handleDeleteQuestion(q.id)}
+                                  style={{ padding: "3px 7px", fontSize: 11 }}
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <form onSubmit={handleAskQuestion} style={{ display: "grid", gap: 8 }}>
+                  <textarea
+                    rows={2}
+                    maxLength={400}
+                    value={qaDraft}
+                    onChange={(e) => setQaDraft(e.target.value)}
+                    placeholder="Ask a question..."
+                    style={{
+                      width: "100%",
+                      background: "#080d18",
+                      color: "var(--text)",
+                      border: "1px solid var(--line)",
+                      borderRadius: 8,
+                      padding: 8,
+                      fontSize: 12,
+                      resize: "none",
+                      boxSizing: "border-box",
+                    }}
+                  />
+                  <button type="submit" className="btn small" disabled={!qaDraft.trim()}>
+                    Post Question
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* Live Polls Drawer Body */}
+            {sideTab === "polls" && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  flex: 1,
+                  minHeight: 0,
+                  padding: 12,
+                  gap: 10,
+                  overflowY: "auto",
+                }}
+              >
+                {isAdmin && (
+                  <div>
+                    {!showPollForm ? (
+                      <button
+                        type="button"
+                        className="btn small"
+                        style={{ width: "100%" }}
+                        onClick={() => setShowPollForm(true)}
+                      >
+                        + Create Live Poll
+                      </button>
+                    ) : (
+                      <form
+                        onSubmit={handleCreatePoll}
+                        style={{
+                          padding: 10,
+                          borderRadius: 10,
+                          background: "#080d18",
+                          border: "1px solid var(--line)",
+                          display: "grid",
+                          gap: 8,
+                        }}
+                      >
+                        <input
+                          required
+                          value={pollQuestion}
+                          onChange={(e) => setPollQuestion(e.target.value)}
+                          placeholder="Poll question..."
+                          style={{
+                            background: "#0c1425",
+                            color: "var(--text)",
+                            border: "1px solid var(--line)",
+                            borderRadius: 6,
+                            padding: "6px 8px",
+                            fontSize: 12,
+                          }}
+                        />
+                        {pollOptions.map((opt, idx) => (
+                          <div key={idx} style={{ display: "flex", gap: 6 }}>
+                            <input
+                              required
+                              value={opt}
+                              onChange={(e) => {
+                                const copy = [...pollOptions];
+                                copy[idx] = e.target.value;
+                                setPollOptions(copy);
+                              }}
+                              placeholder={`Option ${idx + 1}`}
+                              style={{
+                                flex: 1,
+                                background: "#0c1425",
+                                color: "var(--text)",
+                                border: "1px solid var(--line)",
+                                borderRadius: 6,
+                                padding: "6px 8px",
+                                fontSize: 12,
+                              }}
+                            />
+                            {pollOptions.length > 2 && (
+                              <button
+                                type="button"
+                                className="btn secondary small"
+                                onClick={() =>
+                                  setPollOptions(pollOptions.filter((_, i) => i !== idx))
+                                }
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        {pollOptions.length < 6 && (
+                          <button
+                            type="button"
+                            className="btn secondary small"
+                            onClick={() => setPollOptions([...pollOptions, ""])}
+                          >
+                            + Add Option
+                          </button>
+                        )}
+                        <div className="actions" style={{ gap: 6 }}>
+                          <button type="submit" className="btn small">
+                            Launch Poll
+                          </button>
+                          <button
+                            type="button"
+                            className="btn secondary small"
+                            onClick={() => setShowPollForm(false)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
+
+                {polls.length === 0 ? (
+                  <div className="empty" style={{ fontSize: 12 }}>
+                    No live polls yet.
+                    {isAdmin ? " Click Create Live Poll above to launch one." : ""}
+                  </div>
+                ) : (
+                  polls.map((poll) => {
+                    const voteValues = Object.values(poll.votes);
+                    const totalVotes = voteValues.length;
+                    const myVote = poll.votes[myId] || "";
+
+                    return (
+                      <div
+                        key={poll.id}
+                        style={{
+                          padding: 12,
+                          borderRadius: 10,
+                          background: "#080d18",
+                          border: "1px solid var(--line)",
+                          display: "grid",
+                          gap: 8,
+                          fontSize: 12,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "flex-start",
+                            gap: 6,
+                          }}
+                        >
+                          <strong style={{ fontSize: 13 }}>{poll.question}</strong>
+                          <span className="pill" style={{ fontSize: 10 }}>
+                            {poll.closed ? "Closed" : "Live"}
+                          </span>
+                        </div>
+
+                        <div style={{ display: "grid", gap: 6 }}>
+                          {poll.options.map((opt) => {
+                            const count = voteValues.filter((v) => v === opt.id).length;
+                            const pct =
+                              totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+                            const selected = myVote === opt.id;
+
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                disabled={poll.closed}
+                                onClick={() => handleVotePoll(poll.id, opt.id)}
+                                style={{
+                                  position: "relative",
+                                  overflow: "hidden",
+                                  textAlign: "left",
+                                  padding: "7px 10px",
+                                  borderRadius: 8,
+                                  background: "#0c1425",
+                                  border: selected
+                                    ? "1px solid #60a5fa"
+                                    : "1px solid var(--line)",
+                                  color: "#e6edf7",
+                                  cursor: poll.closed ? "default" : "pointer",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    position: "absolute",
+                                    inset: 0,
+                                    width: `${pct}%`,
+                                    background: selected
+                                      ? "rgba(59, 130, 246, 0.28)"
+                                      : "rgba(148, 163, 184, 0.14)",
+                                    pointerEvents: "none",
+                                  }}
+                                />
+                                <div
+                                  style={{
+                                    position: "relative",
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    gap: 8,
+                                  }}
+                                >
+                                  <span>
+                                    {selected ? "✓ " : ""}
+                                    {opt.label}
+                                  </span>
+                                  <span style={{ fontWeight: 600 }}>
+                                    {count} ({pct}%)
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            fontSize: 11,
+                            color: "#94a3b8",
+                          }}
+                        >
+                          <span>
+                            {totalVotes} vote{totalVotes === 1 ? "" : "s"} · by {poll.createdBy}
+                          </span>
+                          {isAdmin && !poll.closed && (
+                            <button
+                              type="button"
+                              className="btn secondary small"
+                              style={{ padding: "2px 8px", fontSize: 11 }}
+                              onClick={() => handleClosePoll(poll.id)}
+                            >
+                              End Poll
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </aside>
+        )}
+      </div>
     </div>
   );
 }
@@ -250,15 +1181,28 @@ export default function LiveRoomPanel({
   programs = [],
   defaultProgramId = "",
   defaultProgramName = "",
+  autoJoin = false,
+  initialRoomKind = "program",
+  initialRoomSlug = "",
+  isPopup = false,
 }: LiveRoomPanelProps) {
   const [selectedProgramId, setSelectedProgramId] = useState(defaultProgramId);
-  const [roomKind, setRoomKind] = useState<"program" | "review">("program");
-  const [reviewCode, setReviewCode] = useState("");
+  const [roomKind, setRoomKind] = useState<"program" | "review">(initialRoomKind);
+  const [reviewCode, setReviewCode] = useState(initialRoomSlug);
   const [session, setSession] = useState<SessionState | null>(null);
   const [joining, setJoining] = useState(false);
   const [errText, setErrText] = useState<string | null>(null);
+  const [poppedOutNotice, setPoppedOutNotice] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+
   const roomWrapperRef = useRef<HTMLDivElement | null>(null);
+  const autoJoinedRef = useRef(false);
+
+  useEffect(() => {
+    if (defaultProgramId && !session) {
+      setSelectedProgramId(defaultProgramId);
+    }
+  }, [defaultProgramId, session]);
 
   useEffect(() => {
     const handleFsChange = () => {
@@ -282,15 +1226,10 @@ export default function LiveRoomPanel({
     }
   }, []);
 
-  useEffect(() => {
-    if (defaultProgramId && !session) {
-      setSelectedProgramId(defaultProgramId);
-    }
-  }, [defaultProgramId, session]);
-
   const joinRoom = useCallback(async () => {
     setJoining(true);
     setErrText(null);
+    setPoppedOutNotice(false);
     try {
       const res = await fetch("/api/rooms/token", {
         method: "POST",
@@ -311,6 +1250,8 @@ export default function LiveRoomPanel({
         url: data.url,
         roomName: data.roomName,
         roomLabel: data.roomLabel,
+        participantName: data.participantName || "Member",
+        role: data.role || "candidate",
       });
     } catch {
       setErrText("Network error while requesting room token.");
@@ -318,6 +1259,13 @@ export default function LiveRoomPanel({
       setJoining(false);
     }
   }, [selectedProgramId, roomKind, reviewCode]);
+
+  useEffect(() => {
+    if (autoJoin && !autoJoinedRef.current) {
+      autoJoinedRef.current = true;
+      joinRoom();
+    }
+  }, [autoJoin, joinRoom]);
 
   const leaveRoom = useCallback(() => {
     if (document.fullscreenElement) {
@@ -327,9 +1275,53 @@ export default function LiveRoomPanel({
     setSession(null);
   }, []);
 
+  const openPopOutWindow = useCallback(() => {
+    const params = new URLSearchParams();
+    params.set("roomKind", roomKind);
+    if (selectedProgramId) params.set("programId", selectedProgramId);
+    if (roomKind === "review" && reviewCode.trim()) {
+      params.set("roomSlug", reviewCode.trim());
+    }
+    if (isAdmin) params.set("isAdmin", "1");
+
+    const popup = window.open(
+      `/live-popup?${params.toString()}`,
+      "coderank_live_room_popup",
+      "width=1220,height=780,menubar=no,toolbar=no,location=no,status=no,resizable=yes"
+    );
+
+    if (!popup) {
+      setErrText("Popup was blocked by your browser. Please allow popups for this site.");
+      return;
+    }
+
+    // Disconnect inline session to avoid echo/duplicate presence
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+    setIsFullscreen(false);
+    setSession(null);
+    setPoppedOutNotice(true);
+    popup.focus();
+  }, [roomKind, selectedProgramId, reviewCode, isAdmin]);
+
   if (session) {
     return (
-      <div className="panel">
+      <div
+        className={isPopup ? undefined : "panel"}
+        style={
+          isPopup
+            ? {
+                height: "100vh",
+                display: "flex",
+                flexDirection: "column",
+                background: "#070b14",
+                padding: 10,
+                boxSizing: "border-box",
+              }
+            : undefined
+        }
+      >
         <div
           style={{
             display: "flex",
@@ -337,16 +1329,16 @@ export default function LiveRoomPanel({
             gap: 10,
             alignItems: "center",
             justifyContent: "space-between",
-            marginBottom: 12,
+            marginBottom: 10,
           }}
         >
           <div>
             <h3 style={{ margin: 0 }}>{session.roomLabel}</h3>
             <small className="muted">
-              Room ID: <code>{session.roomName}</code> · Joined muted with camera off to save free minutes
+              Room ID: <code>{session.roomName}</code> · Hand Raise, Q&amp;A, Live Polls &amp; Pop-out enabled
             </small>
           </div>
-          <span className="pill">● LiveKit SFU + TURN</span>
+          <span className="pill">● LiveKit Meet</span>
         </div>
 
         <div
@@ -358,11 +1350,13 @@ export default function LiveRoomPanel({
                   inset: 0,
                   zIndex: 9999,
                   background: "#080d18",
-                  padding: 12,
+                  padding: 10,
                   display: "flex",
                   flexDirection: "column",
                   boxSizing: "border-box",
                 }
+              : isPopup
+              ? { display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }
               : undefined
           }
         >
@@ -375,25 +1369,26 @@ export default function LiveRoomPanel({
             onDisconnected={leaveRoom}
             data-lk-theme="dark"
             style={{
-              borderRadius: isFullscreen ? 0 : 12,
+              borderRadius: isFullscreen || isPopup ? 8 : 12,
               overflow: "hidden",
               border: isFullscreen ? "none" : "1px solid var(--line)",
               background: "#080d18",
               display: "flex",
               flexDirection: "column",
-              flex: isFullscreen ? 1 : undefined,
-              height: isFullscreen ? "100%" : undefined,
+              flex: 1,
+              height: isFullscreen || isPopup ? "100%" : undefined,
             }}
           >
-            <RoomControlsBar
-              onLeave={leaveRoom}
-              isFullscreen={isFullscreen}
-              onToggleFullscreen={toggleFullscreen}
-            />
             <RoomAudioRenderer />
-            <div style={{ height: isFullscreen ? "calc(100vh - 96px)" : 540, flex: 1, minHeight: 0 }}>
-              <VideoConference />
-            </div>
+            <MeetWorkspace
+              isAdmin={isAdmin || session.role === "admin" || session.role === "superadmin"}
+              isFullscreen={isFullscreen}
+              isPopup={isPopup}
+              onLeave={leaveRoom}
+              onToggleFullscreen={toggleFullscreen}
+              onPopOut={openPopOutWindow}
+              containerRef={roomWrapperRef}
+            />
           </LiveKitRoom>
         </div>
       </div>
@@ -402,10 +1397,26 @@ export default function LiveRoomPanel({
 
   return (
     <div className="panel">
-      <h3>Join LiveKit Voice, HD Video &amp; Screen Share Room</h3>
+      <h3>Join LiveKit Meet Room (Voice, HD Video, Screen Share, Q&amp;A &amp; Polls)</h3>
       <p className="hint">
-        Edge SFU forwarding with TURN relay for hostel/campus Wi-Fi. Any participant can share a 1080p window or screen for code reviews and debugging. Free tier: 5,000 WebRTC minutes/month ($0).
+        Includes Google Meet features: Pop-out window, Floating PiP, Hand Raise queue, Live Q&amp;A with upvotes, and Live Polls.
       </p>
+
+      {poppedOutNotice && (
+        <div
+          style={{
+            marginTop: 10,
+            padding: "10px 12px",
+            borderRadius: 8,
+            background: "rgba(59, 130, 246, 0.14)",
+            border: "1px solid rgba(59, 130, 246, 0.35)",
+            color: "#93c5fd",
+            fontSize: 13,
+          }}
+        >
+          The live call was moved to a separate pop-out window. You can continue browsing CodeRank here or click <strong>Join live room</strong> to bring it back inline.
+        </div>
+      )}
 
       <div className="form-grid" style={{ marginTop: 12 }}>
         <div className="field">
@@ -418,7 +1429,6 @@ export default function LiveRoomPanel({
             <option value="review">1-on-1 / Pod screen-review room</option>
           </select>
         </div>
-
         {isAdmin && roomKind === "program" ? (
           <div className="field">
             <label>Program scope</label>
@@ -443,7 +1453,6 @@ export default function LiveRoomPanel({
             />
           </div>
         )}
-
         {roomKind === "review" && (
           <div className="field full">
             <label>Review room code</label>
@@ -455,17 +1464,23 @@ export default function LiveRoomPanel({
           </div>
         )}
       </div>
-
       {errText && (
-        <div style={{ color: "var(--rose)", fontSize: 13, marginTop: 10 }}>
-          {errText}
-        </div>
+        <div style={{ color: "var(--rose)", fontSize: 13, marginTop: 10 }}>{errText}</div>
       )}
-
-      <div className="actions" style={{ marginTop: 16 }}>
+      <div className="actions" style={{ marginTop: 16, gap: 10, flexWrap: "wrap" }}>
         <button className="btn" disabled={joining} onClick={joinRoom}>
           {joining ? "Connecting..." : "Join live room"}
         </button>
+        {!isPopup && (
+          <button
+            type="button"
+            className="btn secondary"
+            disabled={joining}
+            onClick={openPopOutWindow}
+          >
+            ⧉ Open in Pop-out Window
+          </button>
+        )}
       </div>
     </div>
   );

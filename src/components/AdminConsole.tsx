@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import LiveRoomPanel from "@/components/LiveRoomPanel";
+import AdminSubmissionsPointsPanel from "@/components/AdminSubmissionsPointsPanel";
 import BanManagementPanel from "@/components/BanManagementPanel";
 import AdminTaskManagerPanel from "@/components/AdminTaskManagerPanel";
 import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
@@ -29,6 +30,7 @@ type AdminTab =
   | "leaderboard"
   | "tasks"
   | "chat"
+  | "zip_submissions"
   | "live"
   | "bans"
   | "security"
@@ -592,6 +594,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
     { id: "tasks", label: "Task manager", ico: "📋" },
     { id: "leaderboard", label: "Leaderboard", ico: "♛" },
     { id: "chat", label: "Program chat", ico: "💬" },
+    { id: "zip_submissions", label: "Submissions & points", ico: "📦" },
     { id: "live", label: "Live room", ico: "🎙" },
     { id: "bans", label: "Bans & moderation", ico: "⛔" },
     { id: "security", label: "File security", ico: "🛡" },
@@ -609,7 +612,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
 
         <div className="nav">
           <div className="nav-label">Workspace</div>
-          {navItems.slice(0, 10).map((item) => (
+          {navItems.slice(0, 11).map((item) => (
             <button
               key={item.id}
               className={tab === item.id ? "active" : ""}
@@ -1492,6 +1495,22 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                 defaultProgramId={activeProgramId}
                 defaultProgramName={activeProgram?.name ?? ""}
               />
+            </section>
+          )}
+          {/* CANDIDATE .ZIP SUBMISSIONS & POINTS OVERVIEW */}
+          {tab === "zip_submissions" && (
+            <section>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">SUBMISSIONS &amp; SCORING</div>
+                  <h1>Submissions &amp; Points</h1>
+                  <p className="sub">
+                    Review every candidate&apos;s uploaded .zip task submissions and total points across programs.
+                  </p>
+                </div>
+                <span className="pill">● Admin &amp; Superadmin</span>
+              </div>
+              <AdminSubmissionsPointsPanel defaultProgramId={activeProgramId} />
             </section>
           )}
           {/* LIVE ROOM (MODULE 2: LIVEKIT VOICE, HD VIDEO & 1080P SCREEN SHARE) */}
