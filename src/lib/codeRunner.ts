@@ -5,6 +5,7 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   timedOut?: boolean;
+  infraError?: boolean;
   engine?: string;
 }
 
@@ -22,6 +23,34 @@ interface WandboxCompiler {
 let judge0Cache: { fetchedAt: number; langs: Judge0Lang[] } | null = null;
 let wandboxCache: { fetchedAt: number; compilers: WandboxCompiler[] } | null = null;
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+const INFRA_ERROR_PATTERNS = [
+  /oci runtime error/i,
+  /\bcrun:/i,
+  /runc:/i,
+  /clone:\s*resource temporarily unavailable/i,
+  /fork:\s*resource temporarily unavailable/i,
+  /resource temporarily unavailable/i,
+  /cannot fork/i,
+  /too many open files/i,
+  /failed to create container/i,
+  /box.*failed/i,
+  /internal error/i,
+  /service unavailable/i,
+  /bad gateway/i,
+  /gateway timeout/i,
+];
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function isSandboxInfraError(stderr: string, statusId?: number): boolean {
+  if (statusId === 13) return true; // Judge0 Internal Error
+  const text = (stderr || "").trim();
+  if (!text) return false;
+  return INFRA_ERROR_PATTERNS.some((re) => re.test(text));
+}
 
 function runJavaScriptInSandbox(code: string, stdin: string): ExecResult {
   const logs: string[] = [];
@@ -77,7 +106,10 @@ async function getJudge0Languages(): Promise<Judge0Lang[]> {
     return judge0Cache.langs;
   }
 
-  const baseUrl = (process.env.JUDGE0_API_URL?.trim() || "https://ce.judge0.com").replace(/\/+$/, "");
+  const baseUrl = (process.env.JUDGE0_API_URL?.trim() || "https://ce.judge0.com").replace(
+    /\/+$/,
+    ""
+  );
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
@@ -105,7 +137,6 @@ async function resolveJudge0LanguageId(rawLanguage: string): Promise<number | nu
 
   for (const pat of patterns) {
     const p = pat.toLowerCase();
-    // Pick the highest language id matching the pattern (usually the newest compiler version)
     const matches = langs.filter((l) => l.name.toLowerCase().startsWith(p));
     if (matches.length > 0) {
       matches.sort((a, b) => b.id - a.id);
@@ -142,7 +173,10 @@ async function runViaJudge0(
   const languageId = await resolveJudge0LanguageId(rawLanguage);
   if (!languageId) return null;
 
-  const baseUrl = (process.env.JUDGE0_API_URL?.trim() || "https://ce.judge0.com").replace(/\/+$/, "");
+  const baseUrl = (process.env.JUDGE0_API_URL?.trim() || "https://ce.judge0.com").replace(
+    /\/+$/,
+    ""
+  );
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (process.env.JUDGE0_API_KEY?.trim()) {
     headers["X-Auth-Token"] = process.env.JUDGE0_API_KEY.trim();
@@ -178,17 +212,23 @@ async function runViaJudge0(
     const compileErr = decodeBase64(data.compile_output).trim();
     const runErr = decodeBase64(data.stderr).trim();
     const msg = decodeBase64(data.message).trim();
+    const statusId = data.status?.id;
     const statusDesc = data.status?.description || "";
-    const timedOut = data.status?.id === 5 || statusDesc.toLowerCase().includes("time limit");
+    const timedOut = statusId === 5 || statusDesc.toLowerCase().includes("time limit");
 
     const errParts = [compileErr, runErr, msg];
     if (timedOut && errParts.every((p) => !p)) {
       errParts.push("Time Limit Exceeded");
     }
+    const combinedErr = errParts.filter(Boolean).join("\n").trim();
+
+    if (isSandboxInfraError(combinedErr, statusId)) {
+      return null; // Signal transient container/sandbox failure so caller fails over
+    }
 
     return {
       stdout,
-      stderr: errParts.filter(Boolean).join("\n").trim(),
+      stderr: combinedErr,
       timedOut,
       engine: `judge0 (#${languageId})`,
     };
@@ -232,16 +272,13 @@ async function resolveWandboxCompiler(rawLanguage: string): Promise<string | nul
   const matches = compilers.filter((c) => c.language.toLowerCase() === targetLang);
   if (matches.length === 0) return null;
 
-  // Prefer stable release over "-head" when available
   const stable = matches.filter((c) => !c.name.toLowerCase().includes("head"));
   const pool = stable.length > 0 ? stable : matches;
 
-  // For Python, prefer cpython-3.*
   if (targetLang === "python") {
     const py3 = pool.find((c) => c.name.startsWith("cpython-3."));
     if (py3) return py3.name;
   }
-  // For C++ / C, prefer gcc
   if (targetLang === "c++" || targetLang === "c") {
     const gcc = pool.find((c) => c.name.startsWith("gcc-"));
     if (gcc) return gcc.name;
@@ -278,9 +315,15 @@ async function runViaWandbox(
       program_output?: string;
       program_error?: string;
       compiler_error?: string;
+      signal?: string;
     };
 
     const stderr = [data.compiler_error, data.program_error].filter(Boolean).join("\n").trim();
+
+    if (isSandboxInfraError(stderr)) {
+      return null; // Signal transient container/sandbox failure so caller fails over
+    }
+
     return {
       stdout: (data.program_output || "").trim(),
       stderr,
@@ -294,10 +337,8 @@ async function runViaWandbox(
 }
 
 /**
- * Executes code in any of 40+ programming languages using:
- * 1. Local Node VM sandbox for standard JavaScript (instant)
- * 2. Judge0 CE public API (90+ languages, dynamic catalog)
- * 3. Wandbox public API fallback (35+ languages, dynamic catalog)
+ * Executes code in any of 40+ languages with automatic failover & retry
+ * whenever a public sandbox hits transient container/fork limits (e.g. `crun: clone`).
  */
 export async function executeCode(
   language: string,
@@ -308,22 +349,30 @@ export async function executeCode(
 
   if (normLang === "javascript") {
     const localRes = runJavaScriptInSandbox(code, stdin);
-    // If the code tried to use Node-only features unavailable in VM, fall through to Judge0/Wandbox
     if (!localRes.stderr.includes("not available in sandbox")) {
       return localRes;
     }
   }
 
-  // Try Judge0 CE first (supports 90+ languages including Kotlin, Dart, TS, Go, Rust, C#, Swift, etc.)
-  const judge0Res = await runViaJudge0(normLang, code, stdin);
-  if (judge0Res) return judge0Res;
+  // Round 1: Judge0 CE -> Wandbox
+  const r1Judge0 = await runViaJudge0(normLang, code, stdin);
+  if (r1Judge0) return r1Judge0;
 
-  // Fallback to Wandbox (covers Zig, Nim, Crystal, Julia, or if Judge0 is momentarily busy)
-  const wandboxRes = await runViaWandbox(normLang, code, stdin);
-  if (wandboxRes) return wandboxRes;
+  const r1Wandbox = await runViaWandbox(normLang, code, stdin);
+  if (r1Wandbox) return r1Wandbox;
+
+  // Round 2 (after brief backoff): Retry both engines for transient container load spikes
+  await sleep(650);
+  const r2Wandbox = await runViaWandbox(normLang, code, stdin);
+  if (r2Wandbox) return r2Wandbox;
+
+  await sleep(500);
+  const r2Judge0 = await runViaJudge0(normLang, code, stdin);
+  if (r2Judge0) return r2Judge0;
 
   return {
     stdout: "",
-    stderr: `Could not execute '${language}' right now (both Judge0 CE and Wandbox execution services were unavailable or do not support this runtime).`,
+    stderr: `Execution sandbox for '${language}' is temporarily overloaded. Please retry in a moment.`,
+    infraError: true,
   };
 }

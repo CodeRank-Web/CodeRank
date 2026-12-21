@@ -15,6 +15,10 @@ interface TestCase {
   isHidden?: boolean;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function parseTestCases(raw: unknown): TestCase[] {
   let list: unknown = raw;
   if (typeof raw === "string") {
@@ -31,8 +35,7 @@ function parseTestCases(raw: unknown): TestCase[] {
     if (!item || typeof item !== "object") continue;
     const obj = item as Record<string, unknown>;
     const input = String(
-      obj["stdin"] ??
-        obj.stdin ??
+      obj.stdin ??
         obj.input ??
         obj.input_data ??
         obj.input_text ??
@@ -40,8 +43,7 @@ function parseTestCases(raw: unknown): TestCase[] {
         ""
     );
     const expectedOutput = String(
-      obj["expected_stdout"] ??
-        obj.expected_output ??
+      obj.expected_output ??
         obj.expected_stdout ??
         obj.expectedOutput ??
         obj.expected ??
@@ -63,9 +65,7 @@ function parseTestCases(raw: unknown): TestCase[] {
         ? !obj.is_sample
         : false;
 
-    // Skip blank placeholder rows so sample_input / sample_output fallback works cleanly
     if (!input.trim() && !expectedOutput.trim()) continue;
-
     result.push({ input, expectedOutput, isHidden });
   }
   return result;
@@ -144,6 +144,12 @@ export async function POST(request: Request) {
         : allCases[0]?.input ?? "";
 
     const exec = await executeCode(language, code, stdinToUse);
+    if (exec.infraError) {
+      return NextResponse.json(
+        { error: "Execution sandbox was temporarily busy. Please click Run Code again." },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({
       mode: "run",
       stdout: exec.stdout,
@@ -159,13 +165,35 @@ export async function POST(request: Request) {
 
   if (totalTests === 0) {
     const exec = await executeCode(language, code, "");
+    if (exec.infraError) {
+      return NextResponse.json(
+        {
+          error:
+            "Execution sandbox was temporarily busy. Your submission was not marked wrong — please click Submit again.",
+        },
+        { status: 503 }
+      );
+    }
     if (exec.stdout) capturedOutputs.push(exec.stdout);
     if (exec.stderr) capturedErrors.push(exec.stderr);
   } else {
     const visibleCount = allCases.filter((c) => !c.isHidden).length;
     for (let i = 0; i < allCases.length; i += 1) {
+      if (i > 0 && language !== "javascript") {
+        await sleep(200);
+      }
       const tc = allCases[i];
       const exec = await executeCode(language, code, tc.input);
+      if (exec.infraError) {
+        return NextResponse.json(
+          {
+            error:
+              "Execution sandbox was temporarily busy. Your submission was not marked wrong — please click Submit again.",
+          },
+          { status: 503 }
+        );
+      }
+
       const passed = !exec.stderr && normalizeOut(exec.stdout) === normalizeOut(tc.expectedOutput);
       if (passed) passedCount += 1;
 
