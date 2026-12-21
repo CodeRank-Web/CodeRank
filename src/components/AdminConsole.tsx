@@ -631,17 +631,6 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
         <div className="nav">
           <div className="nav-label">System</div>
           <button
-            className={tab === "security" ? "active" : ""}
-            onClick={() => setTab("security")}
-          >
-            <span className="ico">🛡</span> File security
-            {securityScans.filter((s) => s.verdict === "malicious" || s.verdict === "suspicious").length > 0 ? (
-              <span style={{ marginLeft: "auto", color: "var(--rose)", fontWeight: 700 }}>
-                {securityScans.filter((s) => s.verdict === "malicious" || s.verdict === "suspicious").length}
-              </span>
-            ) : null}
-          </button>
-          <button
             className={tab === "settings" ? "active" : ""}
             onClick={() => setTab("settings")}
           >
