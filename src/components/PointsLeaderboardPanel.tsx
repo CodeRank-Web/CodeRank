@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { downloadCsv } from "@/lib/csvExport";
 
 interface LeaderboardEntry {
   rank: number;
@@ -71,9 +72,48 @@ export default function PointsLeaderboardPanel({
             Combined Task points (-1 pt / 15m late) + Question Bank points (Easy 5 · Medium 10 · Hard 15).
           </small>
         </div>
-        <button className="btn secondary small" onClick={loadLeaderboard} disabled={loading}>
-          {loading ? "Refreshing..." : "Refresh"}
-        </button>
+        <div className="actions" style={{ gap: 8 }}>
+          {entries.length > 0 && (
+            <button
+              type="button"
+              className="btn secondary small"
+              onClick={() =>
+                downloadCsv(
+                  `coderank-leaderboard-${new Date().toISOString().slice(0, 10)}.csv`,
+                  [
+                    "Rank",
+                    "Candidate",
+                    ...(isAdmin ? ["Email", "Program"] : []),
+                    "Task Points",
+                    "Tasks Completed",
+                    "Tasks Assigned",
+                    "Question Bank Points",
+                    "Questions Solved",
+                    "Late Penalty",
+                    "Total Points",
+                  ],
+                  entries.map((r) => [
+                    r.rank,
+                    r.fullName,
+                    ...(isAdmin ? [r.email, r.programName] : []),
+                    r.taskPoints,
+                    r.completedCount,
+                    r.assignedCount,
+                    r.questionPoints,
+                    r.solvedQuestions,
+                    r.totalPenalty,
+                    r.totalPoints,
+                  ])
+                )
+              }
+            >
+              ⬇ Export CSV
+            </button>
+          )}
+          <button className="btn secondary small" onClick={loadLeaderboard} disabled={loading}>
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
+        </div>
       </div>
 
       {errorMsg && (

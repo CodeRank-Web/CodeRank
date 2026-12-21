@@ -5,6 +5,7 @@ import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import LiveRoomPanel from "@/components/LiveRoomPanel";
 import QuestionBankUploadBox from "@/components/QuestionBankUploadBox";
+import EditQuestionModal from "@/components/admin/EditQuestionModal";
 import AdminCodeSubmissionsPanel from "@/components/AdminCodeSubmissionsPanel";
 import AdminSubmissionsPointsPanel from "@/components/AdminSubmissionsPointsPanel";
 import BanManagementPanel from "@/components/BanManagementPanel";
@@ -98,6 +99,7 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [candidates, setCandidates] = useState<Profile[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [leaderboard, setLeaderboard] = useState<Profile[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
 
@@ -892,9 +894,20 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
                           <td className="muted">{q.test_cases?.length ?? 0} cases</td>
                           <td>{q.points}</td>
                           <td>
-                            <button className="btn danger small" onClick={() => handleDeleteQuestion(q.id)}>
-                              Delete
-                            </button>
+                            <div className="actions" style={{ gap: 6 }}>
+                              <button
+                                className="btn secondary small"
+                                onClick={() => setEditingQuestion(q)}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                className="btn danger small"
+                                onClick={() => handleDeleteQuestion(q.id)}
+                              >
+                                Delete
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1258,6 +1271,15 @@ export default function AdminConsole({ adminProfile }: { adminProfile: Profile }
       {toastMsg && (
         <div className={`toast ${toastMsg.isError ? "error" : ""}`}>{toastMsg.text}</div>
       )}
+      {editingQuestion && (
+        <EditQuestionModal
+          question={editingQuestion}
+          onClose={() => setEditingQuestion(null)}
+          onSaved={refreshAll}
+          notify={notify}
+        />
+      )}
+
     </div>
   );
 }

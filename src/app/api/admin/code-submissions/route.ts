@@ -51,23 +51,28 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const programIdFilter = searchParams.get("programId")?.trim() || "";
+  const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
+  const limit = Math.min(200, Math.max(10, Number.parseInt(searchParams.get("limit") || "100", 10) || 100));
+  const from = (page - 1) * limit;
+  const to = from + limit - 1;
 
   const admin = createAdminClient();
 
   let logsQuery = admin
     .from("question_submission_logs")
     .select(
-      "id, question_id, candidate_id, program_id, language, code, stdout, stderr, passed_tests, total_tests, is_correct, verdict, ai_analysis, awarded_points, created_at"
+      "id, question_id, candidate_id, program_id, language, code, stdout, stderr, passed_tests, total_tests, is_correct, verdict, ai_analysis, awarded_points, created_at",
+      { count: "exact" }
     )
     .order("created_at", { ascending: false })
-    .limit(300);
+    .range(from, to);
 
   if (programIdFilter) {
     logsQuery = logsQuery.eq("program_id", programIdFilter);
   }
 
   const [
-    { data: logs, error: logsErr },
+    { data: logs, error: logsErr, count: totalLogs },
     { data: profiles },
     { data: questions },
     { data: programs },
@@ -118,6 +123,12 @@ export async function GET(request: Request) {
   });
 
   return NextResponse.json({
+    pagination: {
+      page,
+      limit,
+      total: totalLogs ?? (logs?.length ?? 0),
+      hasMore: from + (logs?.length ?? 0) < (totalLogs ?? 0),
+    },
     programs: (programs ?? []) as ProgramRow[],
     submissions: items,
   });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { downloadCsv } from "@/lib/csvExport";
 
 interface ProgramOption {
   id: string;
@@ -253,9 +254,52 @@ export default function AdminSubmissionsPointsPanel({
           </label>
         </div>
 
-        <button className="btn secondary small" onClick={loadOverview} disabled={loading}>
-          {loading ? "Refreshing..." : "Refresh"}
-        </button>
+        <div className="actions" style={{ gap: 8 }}>
+          {candidates.length > 0 && (
+            <button
+              type="button"
+              className="btn secondary small"
+              onClick={() =>
+                downloadCsv(
+                  `coderank-grades-${new Date().toISOString().slice(0, 10)}.csv`,
+                  [
+                    "Rank",
+                    "Candidate",
+                    "Email",
+                    "Program",
+                    "Task Points",
+                    "Completed Tasks",
+                    "Assigned Tasks",
+                    "Question Points",
+                    "Solved Questions",
+                    "Zip Submissions",
+                    "Late Penalty",
+                    "Total Points",
+                  ],
+                  candidates.map((c) => [
+                    c.rank,
+                    c.fullName,
+                    c.email,
+                    c.programName,
+                    c.taskPoints,
+                    c.completedTasks,
+                    c.assignedTasks,
+                    c.questionPoints,
+                    c.solvedQuestions,
+                    c.zipCount,
+                    c.totalPenalty,
+                    c.totalPoints,
+                  ])
+                )
+              }
+            >
+              ⬇ Export Grades CSV
+            </button>
+          )}
+          <button className="btn secondary small" onClick={loadOverview} disabled={loading}>
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
+        </div>
       </div>
 
       {errorMsg && (
