@@ -1,7 +1,7 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
 import { getQuestionDifficultyPoints } from "@/lib/questionPoints";
-import { evaluateSubmissionWithAI } from "@/lib/aiEvaluator";
 import { executeCode } from "@/lib/codeRunner";
 import { normalizeLanguageId } from "@/lib/languages";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -72,7 +72,12 @@ function parseTestCases(raw: unknown): TestCase[] {
 }
 
 function normalizeOut(text: string): string {
-  return text.replace(/\r\n/g, "\n").trim();
+  return text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .join("\n")
+    .trim();
 }
 
 export async function POST(request: Request) {
@@ -136,12 +141,13 @@ export async function POST(request: Request) {
     allCases.push({ input: sampleInput, expectedOutput: sampleOutput, isHidden: false });
   }
 
-  // MODE 1: Quick "Run Code" — only returns the program's output
+  // MODE 1: Quick "Run Code" — executes with custom input or first visible sample case
   if (mode === "run") {
+    const firstVisible = allCases.find((c) => !c.isHidden) ?? allCases[0];
     const stdinToUse =
       typeof body.customInput === "string" && body.customInput.length > 0
         ? body.customInput
-        : allCases[0]?.input ?? "";
+        : firstVisible?.input ?? "";
 
     const exec = await executeCode(language, code, stdinToUse);
     if (exec.infraError) {
@@ -157,14 +163,32 @@ export async function POST(request: Request) {
     });
   }
 
-  // MODE 2: LeetCode-style "Submit" — Execute + AI Scan (Question & Answer)
+  // MODE 2: Pure Input/Output Test-Case Judge (Visible + Hidden, NO AI)
+  if (allCases.length === 0) {
+    return NextResponse.json(
+      { error: "This question has no test cases configured yet." },
+      { status: 400 }
+    );
+  }
+
   let passedCount = 0;
+  let visiblePassed = 0;
+  let hiddenPassed = 0;
+  const visibleCasesCount = allCases.filter((c) => !c.isHidden).length;
+  const hiddenCasesCount = allCases.length - visibleCasesCount;
   const totalTests = allCases.length;
+
   const capturedOutputs: string[] = [];
   const capturedErrors: string[] = [];
+  let visibleIndex = 0;
 
-  if (totalTests === 0) {
-    const exec = await executeCode(language, code, "");
+  for (let i = 0; i < allCases.length; i += 1) {
+    if (i > 0 && language !== "javascript") {
+      await sleep(200);
+    }
+
+    const tc = allCases[i];
+    const exec = await executeCode(language, code, tc.input);
     if (exec.infraError) {
       return NextResponse.json(
         {
@@ -174,69 +198,34 @@ export async function POST(request: Request) {
         { status: 503 }
       );
     }
-    if (exec.stdout) capturedOutputs.push(exec.stdout);
-    if (exec.stderr) capturedErrors.push(exec.stderr);
-  } else {
-    const visibleCount = allCases.filter((c) => !c.isHidden).length;
-    for (let i = 0; i < allCases.length; i += 1) {
-      if (i > 0 && language !== "javascript") {
-        await sleep(200);
-      }
-      const tc = allCases[i];
-      const exec = await executeCode(language, code, tc.input);
-      if (exec.infraError) {
-        return NextResponse.json(
-          {
-            error:
-              "Execution sandbox was temporarily busy. Your submission was not marked wrong — please click Submit again.",
-          },
-          { status: 503 }
-        );
-      }
 
-      const passed = !exec.stderr && normalizeOut(exec.stdout) === normalizeOut(tc.expectedOutput);
-      if (passed) passedCount += 1;
+    const passed = !exec.stderr && normalizeOut(exec.stdout) === normalizeOut(tc.expectedOutput);
+    if (passed) {
+      passedCount += 1;
+      if (tc.isHidden) hiddenPassed += 1;
+      else visiblePassed += 1;
+    }
 
-      if (!tc.isHidden) {
-        if (visibleCount > 1) {
-          capturedOutputs.push(`[Case ${i + 1}] ${exec.stdout || "(no output)"}`);
-        } else {
-          capturedOutputs.push(exec.stdout || "");
-        }
-      }
-      if (exec.stderr) {
-        capturedErrors.push(exec.stderr);
+    // Only expose stdout for visible cases (never leak hidden inputs/outputs)
+    if (!tc.isHidden) {
+      visibleIndex += 1;
+      if (visibleCasesCount > 1) {
+        capturedOutputs.push(`[Case ${visibleIndex}] ${exec.stdout || "(no output)"}`);
+      } else {
+        capturedOutputs.push(exec.stdout || "");
       }
     }
-    if (capturedOutputs.length === 0) {
-      const firstExec = await executeCode(language, code, allCases[0].input);
-      capturedOutputs.push(firstExec.stdout || "");
-      if (firstExec.stderr && capturedErrors.length === 0) {
-        capturedErrors.push(firstExec.stderr);
-      }
+
+    if (exec.stderr) {
+      capturedErrors.push(exec.stderr);
     }
   }
 
   const combinedStdout = capturedOutputs.join("\n").trim();
   const combinedStderr = Array.from(new Set(capturedErrors)).join("\n").trim();
 
-  const aiResult = await evaluateSubmissionWithAI({
-    questionId,
-    questionTitle: String(qObj.title ?? qObj.name ?? "Untitled Question"),
-    questionDescription: String(
-      qObj.description ?? qObj.prompt ?? qObj.statement ?? qObj.body ?? ""
-    ),
-    constraints: String(qObj.constraints ?? ""),
-    sampleCases: allCases
-      .filter((c) => !c.isHidden)
-      .map((c) => ({ input: c.input, expectedOutput: c.expectedOutput })),
-    language,
-    code,
-    programStdout: combinedStdout,
-    programStderr: combinedStderr,
-    passedTests: passedCount,
-    totalTests,
-  });
+  const solvedNow = passedCount === totalTests && !combinedStderr;
+  const verdict: "Correct" | "Incorrect" = solvedNow ? "Correct" : "Incorrect";
 
   const difficultyPoints = getQuestionDifficultyPoints(qObj.difficulty ?? qObj.level);
 
@@ -250,7 +239,6 @@ export async function POST(request: Request) {
   const previouslySolved = Boolean(existing?.solved);
   const previousPoints = Number(existing?.awarded_points ?? 0) || 0;
 
-  const solvedNow = aiResult.isCorrect;
   const finalSolved = previouslySolved || solvedNow;
   const finalPoints = finalSolved ? Math.max(previousPoints, difficultyPoints) : 0;
   const newlyEarnedPoints = solvedNow && !previouslySolved ? difficultyPoints : 0;
@@ -270,6 +258,13 @@ export async function POST(request: Request) {
     { onConflict: "question_id,candidate_id" }
   );
 
+  const codeHash = crypto
+    .createHash("sha256")
+    .update(`${questionId}::${language}::${code.trim()}`)
+    .digest("hex");
+
+  const summaryText = `Test runner: passed ${passedCount}/${totalTests} cases (Visible: ${visiblePassed}/${visibleCasesCount}, Hidden: ${hiddenPassed}/${hiddenCasesCount}).`;
+
   await admin
     .from("question_submission_logs")
     .insert({
@@ -278,17 +273,17 @@ export async function POST(request: Request) {
       program_id: auth.profile.program_id || qProg || null,
       language,
       code,
-      code_hash: aiResult.codeHash,
+      code_hash: codeHash,
       stdout: combinedStdout,
       stderr: combinedStderr,
       passed_tests: passedCount,
       total_tests: totalTests,
       is_correct: solvedNow,
-      verdict: aiResult.verdict,
-      ai_provider: aiResult.provider,
-      ai_quality_score: aiResult.qualityScore,
-      ai_analysis: aiResult.adminAnalysis,
-      ai_cached: aiResult.cached,
+      verdict,
+      ai_provider: "test-runner",
+      ai_quality_score: null,
+      ai_analysis: summaryText,
+      ai_cached: false,
       awarded_points: solvedNow ? difficultyPoints : 0,
     })
     .then(() => {}, () => {});
@@ -296,7 +291,9 @@ export async function POST(request: Request) {
   return NextResponse.json({
     mode: "submit",
     correct: solvedNow,
-    verdict: aiResult.verdict,
+    verdict,
+    passedTests: passedCount,
+    totalTests,
     stdout: combinedStdout,
     stderr: combinedStderr,
     awardedPoints: finalPoints,

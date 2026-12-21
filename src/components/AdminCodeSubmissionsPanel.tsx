@@ -25,10 +25,7 @@ interface CodeSubmissionItem {
   totalTests: number;
   isCorrect: boolean;
   verdict: string;
-  aiProvider: string;
-  aiQualityScore: number | null;
-  aiAnalysis: string;
-  aiCached: boolean;
+  summary: string;
   awardedPoints: number;
   createdAt: string;
 }
@@ -44,7 +41,6 @@ export default function AdminCodeSubmissionsPanel({
   const [verdictFilter, setVerdictFilter] = useState<"all" | "correct" | "incorrect">("all");
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [rescanningId, setRescanningId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -78,28 +74,6 @@ export default function AdminCodeSubmissionsPanel({
   useEffect(() => {
     loadSubmissions();
   }, [loadSubmissions]);
-
-  async function handleRescan(submissionId: string) {
-    setRescanningId(submissionId);
-    setErrorMsg(null);
-    try {
-      const res = await fetch("/api/admin/code-submissions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ submissionId }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Failed to re-run AI scan.");
-        return;
-      }
-      await loadSubmissions();
-    } catch {
-      setErrorMsg("Network error while re-running AI scan.");
-    } finally {
-      setRescanningId(null);
-    }
-  }
 
   async function handleCopyCode(id: string, code: string) {
     try {
@@ -231,10 +205,10 @@ export default function AdminCodeSubmissionsPanel({
           <div>
             <h3 style={{ margin: 0 }}>Question Bank Code Submissions ({filtered.length})</h3>
             <small className="muted">
-              Click <strong>View Code</strong> to inspect the submitted code, output, and private AI analysis.
+              Click <strong>View Code</strong> to inspect the submitted code, test-case score, and captured output.
             </small>
           </div>
-          <span className="pill">● Module 3 AI Judge</span>
+          <span className="pill">● Test-Case Judge</span>
         </div>
 
         {loading && submissions.length === 0 ? (
@@ -259,7 +233,7 @@ export default function AdminCodeSubmissionsPanel({
                     style={{
                       display: "grid",
                       gridTemplateColumns:
-                        "minmax(150px, 1.4fr) minmax(140px, 1.4fr) 90px 110px 80px 100px 110px",
+                        "minmax(150px, 1.4fr) minmax(140px, 1.4fr) 90px 100px 80px 105px 110px",
                       gap: 10,
                       alignItems: "center",
                       padding: "12px 14px",
@@ -285,11 +259,9 @@ export default function AdminCodeSubmissionsPanel({
 
                     <div>
                       <div style={{ fontWeight: 600 }}>
-                        {s.aiQualityScore !== null ? `${s.aiQualityScore}/100` : "—"}
+                        {s.passedTests} / {s.totalTests}
                       </div>
-                      <small className="muted">
-                        {s.aiCached ? "Cached" : s.aiProvider.split(" ")[0]}
-                      </small>
+                      <small className="muted">tests passed</small>
                     </div>
 
                     <div style={{ fontWeight: 700 }}>
@@ -338,47 +310,20 @@ export default function AdminCodeSubmissionsPanel({
                         gap: 12,
                       }}
                     >
-                      {/* Private Admin AI Review */}
-                      <div
-                        style={{
-                          padding: "10px 12px",
-                          borderRadius: 8,
-                          background: "#0c1425",
-                          border: "1px solid rgba(59, 130, 246, 0.35)",
-                          fontSize: 12,
-                        }}
-                      >
+                      {s.summary && (
                         <div
                           style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            gap: 8,
-                            marginBottom: 6,
+                            padding: "8px 12px",
+                            borderRadius: 8,
+                            background: "#0c1425",
+                            border: "1px solid var(--line)",
+                            fontSize: 12,
+                            color: "#cbd5e1",
                           }}
                         >
-                          <strong style={{ color: "#93c5fd" }}>
-                            AI Judge Analysis ({s.aiProvider}
-                            {s.aiCached ? " · Cached" : ""}) — Admin Only
-                          </strong>
-                          <button
-                            type="button"
-                            className="btn secondary small"
-                            disabled={rescanningId === s.id}
-                            onClick={() => handleRescan(s.id)}
-                          >
-                            {rescanningId === s.id ? "Re-scanning..." : "↻ Re-run AI Scan"}
-                          </button>
+                          {s.summary}
                         </div>
-                        <div style={{ color: "#cbd5e1", lineHeight: 1.5 }}>
-                          {s.aiAnalysis || "No AI analysis text stored."}
-                        </div>
-                        {s.totalTests > 0 && (
-                          <div className="muted" style={{ marginTop: 6 }}>
-                            Automated Tests Passed: {s.passedTests} / {s.totalTests}
-                          </div>
-                        )}
-                      </div>
+                      )}
 
                       {/* Submitted Source Code */}
                       <div>
@@ -431,7 +376,7 @@ export default function AdminCodeSubmissionsPanel({
                         }}
                       >
                         <strong style={{ color: "#94a3b8", display: "block", marginBottom: 4 }}>
-                          Captured Program Output
+                          Captured Program Output (Visible Cases)
                         </strong>
                         <pre style={{ margin: 0, whiteSpace: "pre-wrap", color: "#e6edf7" }}>
                           {s.stdout || "(no stdout)"}

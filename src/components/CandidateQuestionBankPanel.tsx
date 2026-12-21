@@ -35,6 +35,8 @@ interface ExecutionView {
   mode: "run" | "submit";
   correct?: boolean;
   verdict?: "Correct" | "Incorrect";
+  passedTests?: number;
+  totalTests?: number;
   stdout: string;
   stderr: string;
   newlyEarnedPoints?: number;
@@ -149,6 +151,8 @@ export default function CandidateQuestionBankPanel() {
           mode: "submit",
           correct: Boolean(data.correct),
           verdict: data.correct ? "Correct" : "Incorrect",
+          passedTests: Number(data.passedTests ?? 0),
+          totalTests: Number(data.totalTests ?? 0),
           stdout: data.stdout || "",
           stderr: data.stderr || "",
           newlyEarnedPoints: Number(data.newlyEarnedPoints ?? 0) || 0,
@@ -346,7 +350,7 @@ export default function CandidateQuestionBankPanel() {
             )}
           </div>
 
-          {/* Right: LeetCode-style Problem + Multi-Language Editor + Output Console */}
+          {/* Right: Problem Statement + Multi-Language Editor + Output Console */}
           {selectedQuestion && (
             <div style={{ display: "grid", gap: 14 }}>
               <div className="panel">
@@ -364,7 +368,9 @@ export default function CandidateQuestionBankPanel() {
                   <div className="actions" style={{ gap: 6 }}>
                     <span className="pill">{selectedQuestion.difficulty}</span>
                     <span className="pill">{selectedQuestion.points} pts</span>
-                    <span className="pill">AI Judge</span>
+                    {selectedQuestion.totalTestCases > 0 && (
+                      <span className="pill">{selectedQuestion.totalTestCases} Test Cases</span>
+                    )}
                     {selectedQuestion.solved && (
                       <span
                         className="pill"
@@ -519,7 +525,7 @@ export default function CandidateQuestionBankPanel() {
                       disabled={running !== null}
                       onClick={() => execute("submit")}
                     >
-                      {running === "submit" ? "Checking with AI..." : "✓ Submit"}
+                      {running === "submit" ? "Running Tests..." : "✓ Submit"}
                     </button>
                   </div>
                 </div>
@@ -586,7 +592,7 @@ export default function CandidateQuestionBankPanel() {
                   </div>
                 )}
 
-                {/* STRICT RESULT PANEL: Verdict (Correct / Incorrect) + Code Output ONLY (No Explanation) */}
+                {/* RESULT PANEL: Correct / Incorrect + Passed Test Count + Visible Code Output */}
                 {execView && (
                   <div style={{ marginTop: 14, display: "grid", gap: 10 }}>
                     {execView.mode === "submit" && (
@@ -610,7 +616,12 @@ export default function CandidateQuestionBankPanel() {
                           fontSize: 15,
                         }}
                       >
-                        <span>{execView.correct ? "✓ Correct" : "✕ Incorrect"}</span>
+                        <span>
+                          {execView.correct ? "✓ Correct" : "✕ Incorrect"}
+                          {(execView.totalTests ?? 0) > 0
+                            ? ` (${execView.passedTests ?? 0}/${execView.totalTests} test cases passed)`
+                            : ""}
+                        </span>
                         {execView.correct && (execView.newlyEarnedPoints ?? 0) > 0 && (
                           <span className="pill" style={{ color: "#86efac" }}>
                             +{execView.newlyEarnedPoints} pts

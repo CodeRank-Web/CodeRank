@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
-import { evaluateSubmissionWithAI } from "@/lib/aiEvaluator";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
@@ -19,10 +18,7 @@ interface LogRow {
   total_tests: number;
   is_correct: boolean;
   verdict: string;
-  ai_provider: string;
-  ai_quality_score: number | null;
   ai_analysis: string;
-  ai_cached: boolean;
   awarded_points: number;
   created_at: string;
 }
@@ -39,8 +35,6 @@ interface QuestionRow {
   title?: string | null;
   name?: string | null;
   difficulty?: string | null;
-  description?: string | null;
-  constraints?: string | null;
 }
 
 interface ProgramRow {
@@ -63,7 +57,7 @@ export async function GET(request: Request) {
   let logsQuery = admin
     .from("question_submission_logs")
     .select(
-      "id, question_id, candidate_id, program_id, language, code, stdout, stderr, passed_tests, total_tests, is_correct, verdict, ai_provider, ai_quality_score, ai_analysis, ai_cached, awarded_points, created_at"
+      "id, question_id, candidate_id, program_id, language, code, stdout, stderr, passed_tests, total_tests, is_correct, verdict, ai_analysis, awarded_points, created_at"
     )
     .order("created_at", { ascending: false })
     .limit(300);
@@ -86,22 +80,14 @@ export async function GET(request: Request) {
 
   if (logsErr) {
     return NextResponse.json(
-      {
-        error: `Could not load AI code submissions: ${logsErr.message}. Run supabase_module3_ai_judge.sql in Supabase SQL Editor first.`,
-      },
+      { error: `Could not load code submissions: ${logsErr.message}` },
       { status: 500 }
     );
   }
 
-  const profileMap = new Map(
-    ((profiles ?? []) as ProfileRow[]).map((p) => [p.id, p])
-  );
-  const questionMap = new Map(
-    ((questions ?? []) as QuestionRow[]).map((q) => [q.id, q])
-  );
-  const programMap = new Map(
-    ((programs ?? []) as ProgramRow[]).map((p) => [p.id, p.name])
-  );
+  const profileMap = new Map(((profiles ?? []) as ProfileRow[]).map((p) => [p.id, p]));
+  const questionMap = new Map(((questions ?? []) as QuestionRow[]).map((q) => [q.id, q]));
+  const programMap = new Map(((programs ?? []) as ProgramRow[]).map((p) => [p.id, p.name]));
 
   const items = ((logs ?? []) as LogRow[]).map((row) => {
     const cand = profileMap.get(row.candidate_id);
@@ -125,10 +111,7 @@ export async function GET(request: Request) {
       totalTests: row.total_tests,
       isCorrect: row.is_correct,
       verdict: row.verdict,
-      aiProvider: row.ai_provider,
-      aiQualityScore: row.ai_quality_score,
-      aiAnalysis: row.ai_analysis,
-      aiCached: row.ai_cached,
+      summary: row.ai_analysis || "",
       awardedPoints: row.awarded_points,
       createdAt: row.created_at,
     };
@@ -138,74 +121,4 @@ export async function GET(request: Request) {
     programs: (programs ?? []) as ProgramRow[],
     submissions: items,
   });
-}
-
-export async function POST(request: Request) {
-  const auth = await requireApprovedUser();
-  if (auth.error) return auth.error;
-  if (!isAdminRole(auth.profile.role)) {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  }
-
-  let body: { submissionId?: string } = {};
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
-  }
-
-  const submissionId = body.submissionId?.trim();
-  if (!submissionId) {
-    return NextResponse.json({ error: "submissionId is required." }, { status: 400 });
-  }
-
-  const admin = createAdminClient();
-  const { data: sub } = await admin
-    .from("question_submission_logs")
-    .select("*")
-    .eq("id", submissionId)
-    .maybeSingle();
-
-  if (!sub) {
-    return NextResponse.json({ error: "Submission not found." }, { status: 404 });
-  }
-
-  const { data: q } = await admin
-    .from("questions")
-    .select("*")
-    .eq("id", sub.question_id)
-    .maybeSingle();
-
-  const qObj = (q ?? {}) as Record<string, unknown>;
-
-  const aiResult = await evaluateSubmissionWithAI({
-    questionId: sub.question_id,
-    questionTitle: String(qObj.title ?? qObj.name ?? "Question"),
-    questionDescription: String(
-      qObj.description ?? qObj.prompt ?? qObj.statement ?? qObj.body ?? ""
-    ),
-    constraints: String(qObj.constraints ?? ""),
-    sampleCases: [],
-    language: sub.language,
-    code: sub.code,
-    programStdout: sub.stdout || "",
-    programStderr: sub.stderr || "",
-    passedTests: sub.passed_tests || 0,
-    totalTests: sub.total_tests || 0,
-    bypassCache: true,
-  });
-
-  await admin
-    .from("question_submission_logs")
-    .update({
-      is_correct: aiResult.isCorrect,
-      verdict: aiResult.verdict,
-      ai_provider: aiResult.provider,
-      ai_quality_score: aiResult.qualityScore,
-      ai_analysis: aiResult.adminAnalysis,
-      ai_cached: false,
-    })
-    .eq("id", submissionId);
-
-  return NextResponse.json({ updated: true, aiResult });
 }
