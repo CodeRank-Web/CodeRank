@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import dynamic from "next/dynamic";
@@ -46,10 +46,37 @@ function getNextRankProgress(points: number) {
   return { nextName: next.name, pct, remaining: Math.max(0, next.minPts - points) };
 }
 
-export default function CandidatePortal({ profile }: { profile: Profile }) {
-  const [tab, setTab] = useState<"tasks" | "questions" | "leaderboard" | "chat" | "live">("tasks");
-  const [livePoints, setLivePoints] = useState<number>(profile.points ?? 0);
-  const [liveRankTitle, setLiveRankTitle] = useState<string>(profile.rank_title || "Beginner");
+export default function CandidatePortal({
+  profile,
+  initialPoints,
+  initialRankTitle,
+}: {
+  profile: Profile;
+  initialPoints?: number;
+  initialRankTitle?: string;
+}) {
+  type PortalTab = "tasks" | "questions" | "leaderboard" | "chat" | "live";
+  const [tab, setTab] = useState<PortalTab>("tasks");
+  const [visitedTabs, setVisitedTabs] = useState<Record<PortalTab, boolean>>({
+    tasks: true,
+    questions: false,
+    leaderboard: false,
+    chat: false,
+    live: false,
+  });
+  const [livePoints, setLivePoints] = useState<number>(initialPoints ?? profile.points ?? 0);
+  const [liveRankTitle, setLiveRankTitle] = useState<string>(
+    initialRankTitle || profile.rank_title || "Beginner"
+  );
+
+  const openTab = useCallback((next: PortalTab) => {
+    setTab(next);
+    setVisitedTabs((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+  }, []);
+
+  const prefetchQuestionBank = useCallback(() => {
+    void import("@/components/CandidateQuestionBankPanel");
+  }, []);
 
   const syncMyPoints = useCallback(async () => {
     try {
@@ -71,7 +98,13 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
     }
   }, [profile.id, profile.program_id]);
 
+  const skipInitialSyncRef = useRef(typeof initialPoints === "number");
+
   useEffect(() => {
+    if (skipInitialSyncRef.current) {
+      skipInitialSyncRef.current = false;
+      return;
+    }
     syncMyPoints();
   }, [syncMyPoints, tab]);
 
@@ -85,32 +118,39 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
         <div className="nav">
           <div className="nav-label">Candidate Portal</div>
           <button
+            type="button"
             className={tab === "tasks" ? "active" : ""}
-            onClick={() => setTab("tasks")}
+            onClick={() => openTab("tasks")}
           >
             <span className="ico">📋</span> My tasks
           </button>
           <button
+            type="button"
             className={tab === "questions" ? "active" : ""}
-            onClick={() => setTab("questions")}
+            onMouseEnter={prefetchQuestionBank}
+            onFocus={prefetchQuestionBank}
+            onClick={() => openTab("questions")}
           >
             <span className="ico">💻</span> Question bank
           </button>
           <button
+            type="button"
             className={tab === "leaderboard" ? "active" : ""}
-            onClick={() => setTab("leaderboard")}
+            onClick={() => openTab("leaderboard")}
           >
             <span className="ico">♛</span> Leaderboard
           </button>
           <button
+            type="button"
             className={tab === "chat" ? "active" : ""}
-            onClick={() => setTab("chat")}
+            onClick={() => openTab("chat")}
           >
             <span className="ico">💬</span> Program chat
           </button>
           <button
+            type="button"
             className={tab === "live" ? "active" : ""}
-            onClick={() => setTab("live")}
+            onClick={() => openTab("live")}
           >
             <span className="ico">🎙</span> Live room
           </button>
@@ -219,8 +259,8 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
         </div>
 
         <div className="content">
-          {tab === "tasks" && (
-            <section>
+          {visitedTabs.tasks && (
+            <section style={{ display: tab === "tasks" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">ALLOCATED TASKS</div>
@@ -235,8 +275,8 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
             </section>
           )}
 
-          {tab === "questions" && (
-            <section>
+          {visitedTabs.questions && (
+            <section style={{ display: tab === "questions" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">PRACTICE &amp; PROBLEM SOLVING</div>
@@ -251,8 +291,8 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
             </section>
           )}
 
-          {tab === "leaderboard" && (
-            <section>
+          {visitedTabs.leaderboard && (
+            <section style={{ display: tab === "leaderboard" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">COMMUNITY RANKINGS</div>
@@ -267,8 +307,8 @@ export default function CandidatePortal({ profile }: { profile: Profile }) {
             </section>
           )}
 
-          {tab === "chat" && (
-            <section>
+          {visitedTabs.chat && (
+            <section style={{ display: tab === "chat" ? "block" : "none" }}>
               <div className="page-head">
                 <div>
                   <div className="eyebrow">PROGRAM DISCUSSION</div>
