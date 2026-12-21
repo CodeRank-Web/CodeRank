@@ -1,5 +1,6 @@
-import { createClient } from "@/lib/supabase/client";
 "use client";
+
+import { createClient } from "@/lib/supabase/client";
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
