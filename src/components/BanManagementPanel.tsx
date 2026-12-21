@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, type FormEvent } from "react";
+import { useState, useEffect, useCallback, type FormEvent, useRef } from "react";
 
 interface ActiveBan {
   id: string;
@@ -51,8 +51,13 @@ export default function BanManagementPanel() {
   const [banReason, setBanReason] = useState("");
   const [banDuration, setBanDuration] = useState<DurationPreset>("24");
 
+  const silentNextRef = useRef(false);
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const isSilent = silentNextRef.current;
+
+    silentNextRef.current = false;
+
+    if (!isSilent) setLoading(true);
     setErrorMsg(null);
     try {
       const res = await fetch("/api/admin/bans", { cache: "no-store" });
@@ -74,6 +79,18 @@ export default function BanManagementPanel() {
 
   useEffect(() => {
     loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    const onRefresh = (e: Event) => {
+      const scopes = (e as CustomEvent<{ scopes?: string[] }>).detail?.scopes;
+      if (!scopes || scopes.includes("bans")) {
+        silentNextRef.current = true;
+        void loadData();
+      }
+    };
+    window.addEventListener("coderank:refresh", onRefresh);
+    return () => window.removeEventListener("coderank:refresh", onRefresh);
   }, [loadData]);
 
   async function handleConfirmBan(e: FormEvent) {

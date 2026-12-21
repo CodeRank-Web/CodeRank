@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 
 interface ProgramOption {
   id: string;
@@ -49,8 +49,13 @@ export default function AdminCodeSubmissionsPanel({
     setSelectedProgramId(defaultProgramId);
   }, [defaultProgramId]);
 
+  const silentNextRef = useRef(false);
   const loadSubmissions = useCallback(async () => {
-    setLoading(true);
+    const isSilent = silentNextRef.current;
+
+    silentNextRef.current = false;
+
+    if (!isSilent) setLoading(true);
     setErrorMsg(null);
     try {
       const qs = selectedProgramId
@@ -73,6 +78,18 @@ export default function AdminCodeSubmissionsPanel({
 
   useEffect(() => {
     loadSubmissions();
+  }, [loadSubmissions]);
+
+  useEffect(() => {
+    const onRefresh = (e: Event) => {
+      const scopes = (e as CustomEvent<{ scopes?: string[] }>).detail?.scopes;
+      if (!scopes || scopes.includes("submissions")) {
+        silentNextRef.current = true;
+        void loadSubmissions();
+      }
+    };
+    window.addEventListener("coderank:refresh", onRefresh);
+    return () => window.removeEventListener("coderank:refresh", onRefresh);
   }, [loadSubmissions]);
 
   async function handleCopyCode(id: string, code: string) {

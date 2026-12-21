@@ -103,7 +103,23 @@ export default function AdminConsole({
   });
 
   useEffect(() => {
-    setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+    setVisitedTabs((prev) => {
+      if (prev[tab]) {
+        // Tab already mounted: trigger silent background refresh (0ms UI + fresh data)
+        if (
+          tab === "submissions" ||
+          tab === "zip_submissions" ||
+          tab === "leaderboard" ||
+          tab === "bans"
+        ) {
+          window.dispatchEvent(
+            new CustomEvent("coderank:refresh", { detail: { scopes: [tab] } })
+          );
+        }
+        return prev;
+      }
+      return { ...prev, [tab]: true };
+    });
   }, [tab]);
 
   const prefetchLiveRoom = useCallback(() => {
@@ -256,6 +272,11 @@ export default function AdminConsole({
       if (document.visibilityState === "visible") {
         lastLiveSyncRef.current = Date.now();
         void refreshCandidates();
+        window.dispatchEvent(
+          new CustomEvent("coderank:refresh", {
+            detail: { scopes: ["submissions", "zip_submissions", "leaderboard", "bans"] },
+          })
+        );
       }
     }, 15000);
 
@@ -273,6 +294,46 @@ export default function AdminConsole({
           scheduleRefresh();
         }
       )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "question_submission_logs" },
+        () => {
+          notify("New code submission received!");
+          window.dispatchEvent(
+            new CustomEvent("coderank:refresh", {
+              detail: { scopes: ["submissions", "leaderboard", "zip_submissions"] },
+            })
+          );
+          scheduleRefresh();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "task_assignments" },
+        (payload: { eventType?: string; new?: Record<string, unknown> }) => {
+          if (payload.new?.submitted_at || payload.new?.file_url) {
+            notify("New task submission received!");
+          }
+          window.dispatchEvent(
+            new CustomEvent("coderank:refresh", {
+              detail: { scopes: ["zip_submissions", "leaderboard"] },
+            })
+          );
+          scheduleRefresh();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "question_solutions" },
+        () => {
+          window.dispatchEvent(
+            new CustomEvent("coderank:refresh", {
+              detail: { scopes: ["leaderboard", "zip_submissions"] },
+            })
+          );
+        }
+      )
+      // admin-submissions-realtime marker
       .subscribe();
 
     return () => {

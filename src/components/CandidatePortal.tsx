@@ -71,7 +71,17 @@ export default function CandidatePortal({
 
   const openTab = useCallback((next: PortalTab) => {
     setTab(next);
-    setVisitedTabs((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+    setVisitedTabs((prev) => {
+      if (prev[next]) {
+        if (next === "leaderboard") {
+          window.dispatchEvent(
+            new CustomEvent("coderank:refresh", { detail: { scopes: ["leaderboard"] } })
+          );
+        }
+        return prev;
+      }
+      return { ...prev, [next]: true };
+    });
   }, []);
 
   const prefetchQuestionBank = useCallback(() => {

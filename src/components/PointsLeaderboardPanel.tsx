@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { downloadCsv } from "@/lib/csvExport";
 
 interface LeaderboardEntry {
@@ -31,8 +31,13 @@ export default function PointsLeaderboardPanel({
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const silentNextRef = useRef(false);
   const loadLeaderboard = useCallback(async () => {
-    setLoading(true);
+    const isSilent = silentNextRef.current;
+
+    silentNextRef.current = false;
+
+    if (!isSilent) setLoading(true);
     setErrorMsg(null);
     try {
       const qs = programId ? `?programId=${encodeURIComponent(programId)}` : "";
@@ -52,6 +57,18 @@ export default function PointsLeaderboardPanel({
 
   useEffect(() => {
     loadLeaderboard();
+  }, [loadLeaderboard]);
+
+  useEffect(() => {
+    const onRefresh = (e: Event) => {
+      const scopes = (e as CustomEvent<{ scopes?: string[] }>).detail?.scopes;
+      if (!scopes || scopes.includes("leaderboard")) {
+        silentNextRef.current = true;
+        void loadLeaderboard();
+      }
+    };
+    window.addEventListener("coderank:refresh", onRefresh);
+    return () => window.removeEventListener("coderank:refresh", onRefresh);
   }, [loadLeaderboard]);
 
   return (

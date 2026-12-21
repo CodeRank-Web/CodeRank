@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { downloadCsv } from "@/lib/csvExport";
 
 interface ProgramOption {
@@ -80,8 +80,13 @@ export default function AdminSubmissionsPointsPanel({
     setSelectedProgramId(defaultProgramId);
   }, [defaultProgramId]);
 
+  const silentNextRef = useRef(false);
   const loadOverview = useCallback(async () => {
-    setLoading(true);
+    const isSilent = silentNextRef.current;
+
+    silentNextRef.current = false;
+
+    if (!isSilent) setLoading(true);
     setErrorMsg(null);
     try {
       const qs = selectedProgramId
@@ -114,6 +119,18 @@ export default function AdminSubmissionsPointsPanel({
 
   useEffect(() => {
     loadOverview();
+  }, [loadOverview]);
+
+  useEffect(() => {
+    const onRefresh = (e: Event) => {
+      const scopes = (e as CustomEvent<{ scopes?: string[] }>).detail?.scopes;
+      if (!scopes || scopes.includes("zip_submissions")) {
+        silentNextRef.current = true;
+        void loadOverview();
+      }
+    };
+    window.addEventListener("coderank:refresh", onRefresh);
+    return () => window.removeEventListener("coderank:refresh", onRefresh);
   }, [loadOverview]);
 
   const filteredCandidates = useMemo(() => {
