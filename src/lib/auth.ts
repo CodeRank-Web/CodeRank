@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { getActiveBan } from "@/lib/bans";
 import { NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
@@ -118,7 +119,7 @@ export async function getProfileForUser(
   return (ownProfile as Profile) || null;
 }
 
-export async function getCurrentProfile(): Promise<Profile | null> {
+async function _getCurrentProfile(): Promise<Profile | null> {
   const supabase = await createClient();
   const {
     data: { user },
@@ -181,3 +182,6 @@ export async function requireSuperAdmin(): Promise<
   }
   return { profile };
 }
+
+// Request-scoped memoization: deduplicates parallel SSR auth/profile lookups
+export const getCurrentProfile = cache(_getCurrentProfile);

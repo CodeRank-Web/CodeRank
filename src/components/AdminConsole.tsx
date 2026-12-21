@@ -162,6 +162,61 @@ export default function AdminConsole({
     }
   }, [activeProgramId, notify]);
 
+  const refreshOverview = useCallback(async () => {
+    try {
+      const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
+      const ovR = await fetch(`/api/admin/overview${qs}`, { cache: "no-store" });
+      if (ovR.ok) setOverview(await ovR.json());
+    } catch {
+      // Ignore background overview refresh error
+    }
+  }, [activeProgramId]);
+
+  const refreshPrograms = useCallback(async () => {
+    try {
+      const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
+      const [progR, ovR] = await Promise.all([
+        fetch("/api/admin/programs", { cache: "no-store" }),
+        fetch(`/api/admin/overview${qs}`, { cache: "no-store" }),
+      ]);
+      if (progR.ok) setPrograms((await progR.json()).programs ?? []);
+      if (ovR.ok) setOverview(await ovR.json());
+    } catch {
+      notify("Failed to refresh programs.", true);
+    }
+  }, [activeProgramId, notify]);
+
+  const refreshCandidates = useCallback(async () => {
+    try {
+      const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
+      const [candR, ovR, lbR] = await Promise.all([
+        fetch(`/api/admin/candidates${qs}`, { cache: "no-store" }),
+        fetch(`/api/admin/overview${qs}`, { cache: "no-store" }),
+        fetch(`/api/leaderboard${qs}`, { cache: "no-store" }),
+      ]);
+      if (candR.ok) setCandidates((await candR.json()).candidates ?? []);
+      if (ovR.ok) setOverview(await ovR.json());
+      if (lbR.ok) setLeaderboard((await lbR.json()).leaderboard ?? []);
+    } catch {
+      notify("Failed to refresh candidates.", true);
+    }
+  }, [activeProgramId, notify]);
+
+  const refreshQuestions = useCallback(async () => {
+    try {
+      const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
+      const [qR, ovR] = await Promise.all([
+        fetch(`/api/admin/questions${qs}`, { cache: "no-store" }),
+        fetch(`/api/admin/overview${qs}`, { cache: "no-store" }),
+      ]);
+      if (qR.ok) setQuestions((await qR.json()).questions ?? []);
+      if (ovR.ok) setOverview(await ovR.json());
+    } catch {
+      notify("Failed to refresh questions.", true);
+    }
+  }, [activeProgramId, notify]);
+
+
   const skipInitialFetchRef = useRef(Boolean(initialData));
 
   useEffect(() => {
@@ -207,7 +262,7 @@ export default function AdminConsole({
       const data = await res.json();
       if (!res.ok) return notify(data.error || "Update failed", true);
       notify("Member updated.");
-      await refreshAll();
+      await refreshCandidates();
     } catch {
       notify("Network error while updating member.", true);
     } finally {
@@ -241,7 +296,7 @@ export default function AdminConsole({
           ? `${candidate.full_name} approved and assigned to program.`
           : `${candidate.full_name} set to candidate and assigned to program.`
       );
-      await refreshAll();
+      await refreshCandidates();
     } catch {
       notify("Network error while updating member.", true);
     } finally {
@@ -263,8 +318,9 @@ export default function AdminConsole({
       if (!res.ok) return notify(data.error || "Could not create program", true);
       setNewProgName("");
       setNewProgDesc("");
+      if (data.program) setPrograms((prev) => [data.program, ...prev]);
       notify(`Program "${data.program.name}" created.`);
-      await refreshAll();
+      void refreshPrograms();
     } catch {
       notify("Network error while creating program.", true);
     } finally {
@@ -283,14 +339,20 @@ export default function AdminConsole({
     const actionKey = `del-prog:${id}`;
     if (busyAction === actionKey) return;
     setBusyAction(actionKey);
+    const prevPrograms = programs;
+    setPrograms((prev) => prev.filter((p) => p.id !== id));
     try {
       const res = await fetch(`/api/admin/programs/${id}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) return notify(data.error || "Could not delete program", true);
+      if (!res.ok) {
+        setPrograms(prevPrograms);
+        return notify(data.error || "Could not delete program", true);
+      }
       if (activeProgramId === id) setActiveProgramId("");
       notify(`Program "${name}" deleted.`);
-      await refreshAll();
+      void refreshPrograms();
     } catch {
+      setPrograms(prevPrograms);
       notify("Network error while deleting program.", true);
     } finally {
       setBusyAction(null);
@@ -351,7 +413,7 @@ export default function AdminConsole({
       setQSampleOut("");
       setQTestCases([{ stdin: "", expected_stdout: "", weight: 2, is_hidden: true }]);
       notify("Question saved to database.");
-      await refreshAll();
+      await refreshQuestions();
     } catch {
       notify("Network error while saving question.", true);
     } finally {
@@ -363,12 +425,18 @@ export default function AdminConsole({
     const actionKey = `del-q:${id}`;
     if (busyAction === actionKey) return;
     setBusyAction(actionKey);
+    const prevQuestions = questions;
+    setQuestions((prev) => prev.filter((q) => q.id !== id));
     try {
       const res = await fetch(`/api/admin/questions/${id}`, { method: "DELETE" });
-      if (!res.ok) return notify("Could not delete question", true);
+      if (!res.ok) {
+        setQuestions(prevQuestions);
+        return notify("Could not delete question", true);
+      }
       notify("Question deleted.");
-      await refreshAll();
+      void refreshOverview();
     } catch {
+      setQuestions(prevQuestions);
       notify("Network error while deleting question.", true);
     } finally {
       setBusyAction(null);
@@ -392,8 +460,8 @@ export default function AdminConsole({
       });
       const data = await res.json();
       if (!res.ok) return notify(data.error || "Could not save settings", true);
+      if (data.settings) setSettings(data.settings);
       notify("Platform settings saved.");
-      await refreshAll();
     } catch {
       notify("Network error while saving settings.", true);
     } finally {
@@ -817,7 +885,7 @@ export default function AdminConsole({
               <QuestionBankUploadBox
                 programs={programs}
                 defaultProgramId={activeProgramId}
-                onUploaded={() => { refreshAll(); }}
+                onUploaded={() => { void refreshQuestions(); }}
               />
 
               <div className="panel">
@@ -1337,7 +1405,7 @@ export default function AdminConsole({
         <EditQuestionModal
           question={editingQuestion}
           onClose={() => setEditingQuestion(null)}
-          onSaved={refreshAll}
+          onSaved={refreshQuestions}
           notify={notify}
         />
       )}

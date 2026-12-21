@@ -234,6 +234,19 @@ export async function POST(request: Request) {
     for (let j = 0; j < batchResults.length; j += 1) {
       execResults[start + j] = batchResults[j];
     }
+
+    // Fail fast if every case in the batch failed with the same compile/syntax error
+    const firstErr = batchResults[0]?.stderr?.trim();
+    if (
+      firstErr &&
+      !batchResults[0].infraError &&
+      batchResults.every((r) => !r.infraError && !r.stdout && r.stderr.trim() === firstErr)
+    ) {
+      for (let rest = start + batchResults.length; rest < allCases.length; rest += 1) {
+        execResults[rest] = batchResults[0];
+      }
+      break;
+    }
   }
 
   let visibleIndex = 0;
