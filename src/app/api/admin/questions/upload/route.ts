@@ -7,44 +7,85 @@ export const dynamic = "force-dynamic";
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
-interface ParsedQuestionInput {
-  title: string;
-  description: string;
-  difficulty: string;
-  language: string;
-  points: number;
-  constraints: string;
-  sample_input: string;
-  sample_output: string;
-  starter_code: string;
-  test_cases: Array<{ input: string; expected_output: string; is_hidden?: boolean }>;
-  tags: string[];
+interface ParsedTestCase {
+  input: string;
+  expected_output: string;
+  is_hidden: boolean;
 }
 
-function getPointsForDifficulty(difficulty: string, explicitPoints?: unknown): number {
+interface ParsedQuestionInput {
+  title: string;
+  difficulty: "Easy" | "Medium" | "Hard";
+  statement: string;
+  allowed_languages: string[];
+  points: number;
+  sample_input: string;
+  sample_output: string;
+  test_cases: ParsedTestCase[];
+}
+
+function normalizeDifficulty(raw: unknown): "Easy" | "Medium" | "Hard" {
+  const norm = String(raw ?? "Medium").trim().toLowerCase();
+  if (norm === "easy") return "Easy";
+  if (norm === "hard") return "Hard";
+  return "Medium";
+}
+
+function getPointsForDifficulty(
+  difficulty: "Easy" | "Medium" | "Hard",
+  explicitPoints?: unknown
+): number {
   const n = Number(explicitPoints);
-  if (Number.isFinite(n) && n > 0) return Math.round(n);
-  const norm = difficulty.trim().toLowerCase();
-  if (norm === "easy") return 5;
-  if (norm === "hard") return 15;
+  if (Number.isFinite(n) && n >= 1) return Math.round(n);
+  if (difficulty === "Easy") return 5;
+  if (difficulty === "Hard") return 15;
   return 10;
 }
 
-function normalizeDifficulty(raw: unknown): "easy" | "medium" | "hard" {
-  const norm = String(raw ?? "medium").trim().toLowerCase();
-  if (norm === "easy") return "easy";
-  if (norm === "hard") return "hard";
-  return "medium";
-}
+function parseAllowedLanguages(raw: unknown): string[] {
+  const canonical: Record<string, string> = {
+    "*": "All",
+    all: "All",
+    any: "All",
+    c: "C",
+    "c++": "C++",
+    cpp: "C++",
+    python: "Python",
+    py: "Python",
+    python3: "Python",
+    java: "Java",
+    javascript: "JavaScript",
+    js: "JavaScript",
+  };
 
-function slugify(title: string): string {
-  const base = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
-  const suffix = Math.random().toString(36).slice(2, 7);
-  return `${base || "question"}-${suffix}`;
+  let items: string[] = [];
+  if (Array.isArray(raw)) {
+    items = raw.map((x) => String(x).trim()).filter(Boolean);
+  } else if (typeof raw === "string" && raw.trim()) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed)) {
+          items = parsed.map((x) => String(x).trim()).filter(Boolean);
+        }
+      } catch {
+        items = trimmed.split(/[;|,]/).map((x) => x.trim()).filter(Boolean);
+      }
+    } else {
+      items = trimmed.split(/[;|,]/).map((x) => x.trim()).filter(Boolean);
+    }
+  }
+
+  const normalized = Array.from(
+    new Set(
+      items
+        .map((lang) => canonical[lang.toLowerCase()] || lang)
+        .filter(Boolean)
+    )
+  );
+
+  return normalized.length > 0 ? normalized : ["All"];
 }
 
 /**
@@ -103,7 +144,7 @@ function parseTestCasesField(
   raw: unknown,
   sampleInput: string,
   sampleOutput: string
-): Array<{ input: string; expected_output: string; is_hidden: boolean }> {
+): ParsedTestCase[] {
   let list: unknown = raw;
   if (typeof raw === "string" && raw.trim()) {
     try {
@@ -113,7 +154,7 @@ function parseTestCasesField(
     }
   }
 
-  const normalized: Array<{ input: string; expected_output: string; is_hidden: boolean }> = [];
+  const normalized: ParsedTestCase[] = [];
   if (Array.isArray(list)) {
     for (const item of list) {
       if (!item || typeof item !== "object") continue;
@@ -150,65 +191,43 @@ function normalizeQuestionRecord(rec: Record<string, unknown>): ParsedQuestionIn
   ).trim();
   if (!title) return null;
 
-  const description = String(
-    lowerMap.description ??
+  const statement = String(
+    lowerMap.statement ??
+      lowerMap.description ??
       lowerMap.prompt ??
-      lowerMap.statement ??
       lowerMap.body ??
       lowerMap.problem_statement ??
       ""
   ).trim();
 
   const difficulty = normalizeDifficulty(lowerMap.difficulty ?? lowerMap.level);
-  const language = String(
-    lowerMap.language ?? lowerMap.default_language ?? lowerMap.lang ?? "javascript"
-  )
-    .trim()
-    .toLowerCase();
-
+  const allowed_languages = parseAllowedLanguages(
+    lowerMap.allowed_languages ?? lowerMap.languages ?? lowerMap.language
+  );
   const points = getPointsForDifficulty(
     difficulty,
     lowerMap.points ?? lowerMap.max_score ?? lowerMap.score
   );
 
-  const constraints = String(lowerMap.constraints ?? "").trim();
-  const sampleInput = String(lowerMap.sample_input ?? lowerMap.input ?? "");
-  const sampleOutput = String(
+  const sample_input = String(lowerMap.sample_input ?? lowerMap.input ?? "");
+  const sample_output = String(
     lowerMap.sample_output ?? lowerMap.expected_output ?? lowerMap.output ?? ""
   );
-  const starterCode = String(
-    lowerMap.starter_code ?? lowerMap.template_code ?? lowerMap.boilerplate ?? ""
-  );
-
-  const testCases = parseTestCasesField(
+  const test_cases = parseTestCasesField(
     lowerMap.test_cases ?? lowerMap.tests,
-    sampleInput,
-    sampleOutput
+    sample_input,
+    sample_output
   );
-
-  let tags: string[] = [];
-  const rawTags = lowerMap.tags;
-  if (Array.isArray(rawTags)) {
-    tags = rawTags.map((t) => String(t).trim()).filter(Boolean);
-  } else if (typeof rawTags === "string" && rawTags.trim()) {
-    tags = rawTags
-      .split(/[;|,]/)
-      .map((t) => t.trim())
-      .filter(Boolean);
-  }
 
   return {
     title,
-    description: description || title,
     difficulty,
-    language: language || "javascript",
+    statement: statement || title,
+    allowed_languages,
     points,
-    constraints,
-    sample_input: sampleInput,
-    sample_output: sampleOutput,
-    starter_code: starterCode,
-    test_cases: testCases,
-    tags,
+    sample_input,
+    sample_output,
+    test_cases,
   };
 }
 
@@ -253,158 +272,66 @@ function parseQuestionsFromFile(fileName: string, text: string): ParsedQuestionI
     return result;
   }
 
-  // Fallback for plain text / markdown single question file
   const cleaned = text.trim();
   if (!cleaned) return [];
   const lines = cleaned.split(/\r?\n/);
   const firstLine = lines[0].replace(/^#+\s*/, "").trim();
   const title = firstLine || fileName.replace(/\.[^.]+$/, "");
-  const description = lines.slice(1).join("\n").trim() || cleaned;
+  const statement = lines.slice(1).join("\n").trim() || cleaned;
 
   return [
     {
       title,
-      description,
-      difficulty: "medium",
-      language: "javascript",
+      difficulty: "Medium",
+      statement,
+      allowed_languages: ["All"],
       points: 10,
-      constraints: "",
       sample_input: "",
       sample_output: "",
-      starter_code: "",
       test_cases: [],
-      tags: [],
     },
   ];
 }
 
-function buildInsertPayload(
-  q: ParsedQuestionInput,
-  knownCols: Set<string> | null,
-  programId: string | null,
-  userId: string
-): Record<string, unknown> {
-  const has = (col: string) => (knownCols ? knownCols.has(col) : true);
-  const payload: Record<string, unknown> = {};
-
-  if (has("title")) payload.title = q.title;
-  else if (has("name")) payload.name = q.title;
-
-  if (has("slug")) payload.slug = slugify(q.title);
-
-  if (has("description")) payload.description = q.description;
-  if (has("prompt")) payload.prompt = q.description;
-  if (has("statement")) payload.statement = q.description;
-  if (has("body")) payload.body = q.description;
-
-  if (has("difficulty")) payload.difficulty = q.difficulty;
-  if (has("language")) payload.language = q.language;
-  if (has("default_language")) payload.default_language = q.language;
-
-  if (has("points")) payload.points = q.points;
-  if (has("max_score")) payload.max_score = q.points;
-  if (has("score")) payload.score = q.points;
-
-  if (has("constraints")) payload.constraints = q.constraints;
-  if (has("sample_input")) payload.sample_input = q.sample_input;
-  if (has("sample_output")) payload.sample_output = q.sample_output;
-  if (has("starter_code")) payload.starter_code = q.starter_code;
-  if (has("test_cases")) payload.test_cases = q.test_cases;
-  if (has("tags") && q.tags.length > 0) payload.tags = q.tags;
-
-  if (has("program_id")) payload.program_id = programId;
-  if (has("created_by")) payload.created_by = userId;
-
-  // If no live schema was detected (empty table), start with the canonical column set
-  if (!knownCols) {
-    delete payload.name;
-    delete payload.prompt;
-    delete payload.statement;
-    delete payload.body;
-    delete payload.default_language;
-    delete payload.max_score;
-    delete payload.score;
-    delete payload.slug;
-    delete payload.tags;
-  }
-
-  return payload;
-}
-
-async function smartInsertQuestion(
+async function insertRelationalTestCases(
   admin: ReturnType<typeof createAdminClient>,
-  q: ParsedQuestionInput,
-  knownCols: Set<string> | null,
-  programId: string | null,
-  userId: string
-): Promise<{ row: Record<string, unknown> | null; error: string | null }> {
-  const payload = buildInsertPayload(q, knownCols, programId, userId);
+  questionId: string,
+  cases: ParsedTestCase[]
+): Promise<number> {
+  if (cases.length === 0) return 0;
 
-  for (let attempt = 0; attempt < 15; attempt += 1) {
-    const { data, error } = await admin
-      .from("questions")
-      .insert(payload)
-      .select("*")
-      .single();
+  let rows: Array<Record<string, unknown>> = cases.map((tc, idx) => ({
+    question_id: questionId,
+    input: tc.input,
+    expected_output: tc.expected_output,
+    is_hidden: tc.is_hidden,
+    order_index: idx,
+  }));
 
-    if (!error && data) {
-      return { row: data as Record<string, unknown>, error: null };
-    }
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const { error } = await admin.from("test_cases").insert(rows);
+    if (!error) return rows.length;
 
-    const msg = error?.message || "Unknown database error";
-
-    // Case 1: PostgREST says a column doesn't exist -> remove that column and retry
+    const msg = error.message || "";
     const missingMatch =
       msg.match(/Could not find the ['"]([^'"]+)['"] column/i) ||
-      msg.match(/column ['"]([^'"]+)['"] of relation ['"]questions['"] does not exist/i);
+      msg.match(/column ['"]([^'"]+)['"] of relation ['"]test_cases['"] does not exist/i);
 
     if (missingMatch) {
       const badCol = missingMatch[1];
-      if (badCol in payload) {
-        delete payload[badCol];
-        continue;
-      }
-    }
-
-    // Case 2: Postgres says a required NOT NULL column is missing -> populate it and retry
-    const notNullMatch = msg.match(/null value in column ['"]([^'"]+)['"]/i);
-    if (notNullMatch) {
-      const reqCol = notNullMatch[1];
-      if (reqCol === "slug") payload.slug = slugify(q.title);
-      else if (
-        reqCol === "prompt" ||
-        reqCol === "statement" ||
-        reqCol === "body" ||
-        reqCol === "description"
-      )
-        payload[reqCol] = q.description;
-      else if (reqCol === "name" || reqCol === "title") payload[reqCol] = q.title;
-      else if (reqCol === "difficulty") payload.difficulty = q.difficulty;
-      else if (reqCol === "language" || reqCol === "default_language")
-        payload[reqCol] = q.language;
-      else if (reqCol === "points" || reqCol === "max_score" || reqCol === "score")
-        payload[reqCol] = q.points;
-      else if (reqCol === "starter_code") payload.starter_code = q.starter_code;
-      else if (reqCol === "test_cases") payload.test_cases = q.test_cases;
-      else if (reqCol === "created_by") payload.created_by = userId;
-      else if (reqCol === "constraints") payload.constraints = q.constraints;
-      else if (reqCol === "sample_input") payload.sample_input = q.sample_input;
-      else if (reqCol === "sample_output") payload.sample_output = q.sample_output;
-      else if (reqCol === "tags") payload.tags = q.tags;
-      else return { row: null, error: msg };
+      rows = rows.map((r) => {
+        const copy = { ...r };
+        delete copy[badCol];
+        return copy;
+      });
       continue;
     }
 
-    // Case 3: Duplicate slug -> regenerate slug and retry
-    if (/duplicate key.*slug/i.test(msg)) {
-      payload.slug = slugify(q.title);
-      continue;
-    }
-
-    return { row: null, error: msg };
+    // If table doesn't exist or another error occurs, stop gracefully without failing question insert
+    break;
   }
 
-  return { row: null, error: "Exceeded schema adaptation retries while inserting question." };
+  return 0;
 }
 
 export async function POST(request: Request) {
@@ -424,8 +351,7 @@ export async function POST(request: Request) {
 
   const formData = await request.formData();
   const maybeFile = formData.get("file");
-  const programIdRaw = String(formData.get("programId") || formData.get("program_id") || "").trim();
-  const programId = programIdRaw || null;
+  let programId = String(formData.get("programId") || formData.get("program_id") || "").trim();
 
   if (!(maybeFile instanceof File) || maybeFile.size === 0) {
     return NextResponse.json(
@@ -479,33 +405,65 @@ export async function POST(request: Request) {
 
   const admin = createAdminClient();
 
-  // Discover live columns from existing row if available
-  let knownCols: Set<string> | null = null;
-  const { data: sampleRows } = await admin.from("questions").select("*").limit(1);
-  if (Array.isArray(sampleRows) && sampleRows.length > 0 && sampleRows[0]) {
-    knownCols = new Set(Object.keys(sampleRows[0] as Record<string, unknown>));
+  // Match /api/admin/questions: program_id is required, so fall back to the first program if unset
+  if (!programId) {
+    const { data: firstProg } = await admin
+      .from("programs")
+      .select("id")
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    programId = firstProg?.id || "";
+  }
+
+  if (!programId) {
+    return NextResponse.json(
+      { error: "Program is required. Create a program first before uploading questions." },
+      { status: 400 }
+    );
   }
 
   const inserted: Array<Record<string, unknown>> = [];
   const errors: string[] = [];
+  let insertedTestCasesCount = 0;
 
   for (const q of parsedQuestions) {
-    const res = await smartInsertQuestion(admin, q, knownCols, programId, auth.profile.id);
-    if (res.row) {
-      inserted.push(res.row);
-      if (!knownCols) {
-        knownCols = new Set(Object.keys(res.row));
-      }
-    } else if (res.error) {
-      errors.push(`${q.title}: ${res.error}`);
+    const { data: created, error } = await admin
+      .from("questions")
+      .insert({
+        program_id: programId,
+        title: q.title,
+        difficulty: q.difficulty,
+        statement: q.statement,
+        allowed_languages: q.allowed_languages,
+        points: q.points,
+        sample_input: q.sample_input,
+        sample_output: q.sample_output,
+        created_by: auth.profile.id,
+      })
+      .select("*")
+      .single();
+
+    if (error || !created) {
+      errors.push(`${q.title}: ${error?.message || "Insert failed"}`);
+      continue;
+    }
+
+    const qRow = created as Record<string, unknown>;
+    inserted.push(qRow);
+
+    if (qRow.id && q.test_cases.length > 0) {
+      insertedTestCasesCount += await insertRelationalTestCases(
+        admin,
+        String(qRow.id),
+        q.test_cases
+      );
     }
   }
 
   if (inserted.length === 0) {
     return NextResponse.json(
-      {
-        error: `Failed to insert questions into database: ${errors.join("; ")}`,
-      },
+      { error: `Failed to insert questions into database: ${errors.join("; ")}` },
       { status: 500 }
     );
   }
@@ -513,12 +471,15 @@ export async function POST(request: Request) {
   return NextResponse.json({
     ok: true,
     insertedCount: inserted.length,
+    insertedTestCasesCount,
     failedCount: errors.length,
     errors,
     questions: inserted,
     question: inserted[0],
     message: `Uploaded ${inserted.length} question${
       inserted.length === 1 ? "" : "s"
-    } directly to the database.`,
+    } (${insertedTestCasesCount} test case${
+      insertedTestCasesCount === 1 ? "" : "s"
+    }) directly to the database.`,
   });
 }

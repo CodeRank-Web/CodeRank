@@ -47,7 +47,7 @@ export async function GET() {
 
   const { data: rawQuestions, error: qErr } = await admin
     .from("questions")
-    .select("*")
+    .select("*, test_cases(*)")
     .order("created_at", { ascending: false })
     .limit(200);
 

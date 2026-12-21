@@ -10,8 +10,8 @@ interface QuestionBankUploadBoxProps {
 }
 
 const SAMPLE_CSV = [
-  "title,description,difficulty,language,points,constraints,sample_input,sample_output,starter_code,test_cases",
-  '"Sum of Even Numbers","Given a single line of space-separated integers, compute and print the sum of all even integers. If there are no even integers, print 0.",easy,javascript,5,"1 <= count <= 100000","1 2 3 4 5",6,"// Read from INPUT and print with console.log()","[{""input"":""1 2 3 4 5"",""expected_output"":""6"",""is_hidden"":false},{""input"":""1 3 5 7"",""expected_output"":""0"",""is_hidden"":false}]"',
+  "title,difficulty,statement,allowed_languages,points,sample_input,sample_output,test_cases",
+  '"Sum of Even Numbers",Easy,"Given a single line of space-separated integers, compute and print the sum of all even integers. If there are no even integers in the list, print 0.",All,5,"1 2 3 4 5",6,"[{""input"":""1 2 3 4 5"",""expected_output"":""6"",""is_hidden"":false},{""input"":""1 3 5 7"",""expected_output"":""0"",""is_hidden"":false},{""input"":""-4 2 7 10 -2 9"",""expected_output"":""6"",""is_hidden"":true}]"',
 ].join("\n");
 
 export default function QuestionBankUploadBox({
@@ -19,15 +19,21 @@ export default function QuestionBankUploadBox({
   defaultProgramId = "",
   onUploaded,
 }: QuestionBankUploadBoxProps) {
-  const [programId, setProgramId] = useState(defaultProgramId);
+  const [programId, setProgramId] = useState(
+    defaultProgramId || (programs.length > 0 ? programs[0].id : "")
+  );
   const [uploading, setUploading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    setProgramId(defaultProgramId);
-  }, [defaultProgramId]);
+    if (defaultProgramId) {
+      setProgramId(defaultProgramId);
+    } else if (!programId && programs.length > 0) {
+      setProgramId(programs[0].id);
+    }
+  }, [defaultProgramId, programs, programId]);
 
   async function handleFileChange(file: File | null) {
     if (!file) return;
@@ -106,7 +112,7 @@ export default function QuestionBankUploadBox({
         <div>
           <h3 style={{ margin: 0 }}>Direct Question Upload (.CSV / .JSON)</h3>
           <small className="muted">
-            Upload a .csv or .json question file to insert directly into the Question Bank database immediately.
+            Inserts questions &amp; test cases directly into your selected program&apos;s Question Bank database.
           </small>
         </div>
 
@@ -126,7 +132,6 @@ export default function QuestionBankUploadBox({
                 fontSize: 13,
               }}
             >
-              <option value="">Global (All Programs)</option>
               {programs.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
