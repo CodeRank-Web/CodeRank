@@ -84,10 +84,11 @@ function fmtDate(iso: string) {
 export interface AdminInitialData {
   programs: Program[];
   overview: OverviewData | null;
-  candidates: Profile[];
-  questions: Question[];
-  leaderboard: Profile[];
-  settings: PlatformSettings | null;
+  candidates?: Profile[];
+  questions?: Question[];
+  leaderboard?: Profile[];
+  settings?: PlatformSettings | null;
+  deferredHydration?: boolean;
 }
 
 export default function AdminConsole({
@@ -352,10 +353,33 @@ export default function AdminConsole({
   useEffect(() => {
     if (skipInitialFetchRef.current) {
       skipInitialFetchRef.current = false;
+      if (initialData?.deferredHydration) {
+        let cancelled = false;
+        const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
+        void Promise.all([
+          fetch(`/api/admin/candidates${qs}`, { cache: "no-store" }),
+          fetch(`/api/admin/questions${qs}`, { cache: "no-store" }),
+          fetch(`/api/leaderboard${qs}`, { cache: "no-store" }),
+          fetch("/api/admin/settings", { cache: "no-store" }),
+        ])
+          .then(async ([candR, qR, lbR, setR]) => {
+            if (cancelled) return;
+            if (candR.ok) setCandidates((await candR.json()).candidates ?? []);
+            if (qR.ok) setQuestions((await qR.json()).questions ?? []);
+            if (lbR.ok) setLeaderboard((await lbR.json()).leaderboard ?? []);
+            if (setR.ok) setSettings((await setR.json()).settings ?? null);
+          })
+          .catch(() => {
+            // Silent background hydration; individual tabs can still refresh
+          });
+        return () => {
+          cancelled = true;
+        };
+      }
       return;
     }
     refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, activeProgramId, initialData?.deferredHydration]);
 
   async function updateCandidate(
     id: string,
