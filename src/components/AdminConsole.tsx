@@ -1705,7 +1705,7 @@ export default function AdminConsole({
                   <div className="field">
                     <label>Evaluation mode</label>
                     <select
-                      value={settings.evaluation_mode}
+                      value="tests_only"
                       onChange={(e) =>
                         setSettings({
                           ...settings,
@@ -1713,7 +1713,6 @@ export default function AdminConsole({
                         })
                       }
                     >
-                      <option value="tests_and_ai">Test cases (85%) + Gemini AI quality (15%)</option>
                       <option value="tests_only">Test cases only (100%)</option>
                     </select>
                   </div>

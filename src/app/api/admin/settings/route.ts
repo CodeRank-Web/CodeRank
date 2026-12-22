@@ -14,7 +14,7 @@ export async function GET() {
     .single();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ settings: data });
+  return NextResponse.json({ settings: { ...data, evaluation_mode: "tests_only" } });
 }
 
 export async function PATCH(request: Request) {
@@ -25,7 +25,7 @@ export async function PATCH(request: Request) {
     supported_languages?: string[];
     promotion_threshold?: number;
     min_completed_assessments?: number;
-    evaluation_mode?: "tests_only" | "tests_and_ai";
+    evaluation_mode?: "tests_only";
   };
 
   const admin = createAdminClient();
@@ -38,7 +38,7 @@ export async function PATCH(request: Request) {
           : ["C", "C++", "Python", "Java"],
       promotion_threshold: Math.max(1, Math.min(100, Number(body.promotion_threshold) || 75)),
       min_completed_assessments: Math.max(1, Number(body.min_completed_assessments) || 2),
-      evaluation_mode: body.evaluation_mode === "tests_only" ? "tests_only" : "tests_and_ai",
+      evaluation_mode: "tests_only",
       updated_at: new Date().toISOString(),
     })
     .eq("id", 1)
