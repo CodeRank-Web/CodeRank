@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback, type FormEvent } from "react";
+import { useState, useEffect, useCallback, useRef, type FormEvent } from "react";
+import { fetchAndCacheJson, getCachedJson } from "@/lib/clientCache";
 
 interface ProgramOption {
   id: string;
@@ -56,15 +57,37 @@ function toLocalDateTimeInput(date: Date): string {
   )}:${pad(date.getMinutes())}`;
 }
 
+interface TaskManagerPayload {
+  programs?: ProgramOption[];
+  candidates?: CandidateOption[];
+  tasks?: ManagedTask[];
+}
+
 export default function AdminTaskManagerPanel({
   defaultProgramId = "",
 }: {
   defaultProgramId?: string;
 }) {
-  const [programs, setPrograms] = useState<ProgramOption[]>([]);
-  const [candidates, setCandidates] = useState<CandidateOption[]>([]);
-  const [tasks, setTasks] = useState<ManagedTask[]>([]);
-  const [loading, setLoading] = useState(true);
+  const endpoint = defaultProgramId
+    ? `/api/admin/tasks?programId=${encodeURIComponent(defaultProgramId)}`
+    : "/api/admin/tasks";
+
+  const [programs, setPrograms] = useState<ProgramOption[]>(() => {
+    const cached = getCachedJson<TaskManagerPayload>(endpoint, 120_000);
+    return cached?.programs ?? [];
+  });
+  const [candidates, setCandidates] = useState<CandidateOption[]>(() => {
+    const cached = getCachedJson<TaskManagerPayload>(endpoint, 120_000);
+    return cached?.candidates ?? [];
+  });
+  const [tasks, setTasks] = useState<ManagedTask[]>(() => {
+    const cached = getCachedJson<TaskManagerPayload>(endpoint, 120_000);
+    return cached?.tasks ?? [];
+  });
+  const [loading, setLoading] = useState<boolean>(() => {
+    const cached = getCachedJson<TaskManagerPayload>(endpoint, 120_000);
+    return !cached;
+  });
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -91,33 +114,64 @@ export default function AdminTaskManagerPanel({
     }
   }, [defaultProgramId]);
 
+  const forceNextRef = useRef(false);
+  const silentNextRef = useRef(false);
+
   const loadData = useCallback(async () => {
-    setLoading(true);
+    const force = forceNextRef.current;
+    const isSilent = silentNextRef.current;
+    forceNextRef.current = false;
+    silentNextRef.current = false;
+
+    const cached = getCachedJson<TaskManagerPayload>(endpoint, 120_000);
+    if (cached && !isSilent && !force) {
+      const progList = cached.programs || [];
+      setPrograms(progList);
+      setCandidates(cached.candidates || []);
+      setTasks(cached.tasks || []);
+      setProgramId((prev) => prev || defaultProgramId || (progList[0]?.id ?? ""));
+      setLoading(false);
+    } else if (!isSilent) {
+      setLoading(true);
+    }
+
     setErrorMsg(null);
     try {
-      const qs = defaultProgramId ? `?programId=${encodeURIComponent(defaultProgramId)}` : "";
-      const res = await fetch(`/api/admin/tasks${qs}`, { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Failed to load task manager.");
-        return;
-      }
+      const data = await fetchAndCacheJson<TaskManagerPayload>(endpoint, {
+        force: force || isSilent,
+        freshMs: 12_000,
+      });
       const progList: ProgramOption[] = data.programs || [];
       setPrograms(progList);
       setCandidates(data.candidates || []);
       setTasks(data.tasks || []);
-      if (!programId && progList.length > 0) {
-        setProgramId(defaultProgramId || progList[0].id);
+      setProgramId((prev) => prev || defaultProgramId || (progList[0]?.id ?? ""));
+    } catch (err) {
+      if (!cached) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Network error while loading tasks."
+        );
       }
-    } catch {
-      setErrorMsg("Network error while loading tasks.");
     } finally {
       setLoading(false);
     }
-  }, [defaultProgramId, programId]);
+  }, [endpoint, defaultProgramId]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    const onRefresh = (e: Event) => {
+      const scopes = (e as CustomEvent<{ scopes?: string[] }>).detail?.scopes;
+      if (!scopes || scopes.includes("tasks")) {
+        silentNextRef.current = true;
+        forceNextRef.current = true;
+        void loadData();
+      }
+    };
+    window.addEventListener("coderank:refresh", onRefresh);
+    return () => window.removeEventListener("coderank:refresh", onRefresh);
   }, [loadData]);
 
   const programCandidates = candidates.filter((c) => c.program_id === programId);
@@ -162,6 +216,7 @@ export default function AdminTaskManagerPanel({
       setSelectedCandidateIds([]);
       setRequiresZip(false);
       setExpectedZipName("");
+      forceNextRef.current = true;
       await loadData();
     } catch {
       setErrorMsg("Network error while creating task.");
@@ -186,6 +241,7 @@ export default function AdminTaskManagerPanel({
         return;
       }
       setNoticeMsg(`Extended deadline by +${minutes} minutes.`);
+      forceNextRef.current = true;
       await loadData();
     } catch {
       setErrorMsg("Network error while extending deadline.");
@@ -209,6 +265,7 @@ export default function AdminTaskManagerPanel({
         return;
       }
       setNoticeMsg(`Deleted task "${task.title}".`);
+      forceNextRef.current = true;
       await loadData();
     } catch {
       setErrorMsg("Network error while deleting task.");
@@ -232,6 +289,7 @@ export default function AdminTaskManagerPanel({
         setErrorMsg(data.error || "Could not update assignment.");
         return;
       }
+      forceNextRef.current = true;
       await loadData();
     } catch {
       setErrorMsg("Network error while updating assignment.");
@@ -522,7 +580,7 @@ export default function AdminTaskManagerPanel({
           }}
         >
           <h3 style={{ margin: 0 }}>Allocated Tasks ({tasks.length})</h3>
-          <button className="btn secondary small" onClick={loadData} disabled={loading}>
+          <button className="btn secondary small" onClick={() => { forceNextRef.current = true; void loadData(); }} disabled={loading}>
             {loading ? "Refreshing..." : "Refresh"}
           </button>
         </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, type FormEvent, useRef } from "react";
+import { fetchAndCacheJson, getCachedJson } from "@/lib/clientCache";
 
 interface ActiveBan {
   id: string;
@@ -35,13 +36,37 @@ interface BanHistoryItem {
 
 type DurationPreset = "permanent" | "1" | "24" | "168" | "720";
 
+interface BanManagementPayload {
+  users?: ManagedUser[];
+  history?: BanHistoryItem[];
+  currentUserId?: string;
+  currentUserRole?: string;
+}
+
+const BANS_ENDPOINT = "/api/admin/bans";
+
 export default function BanManagementPanel() {
-  const [users, setUsers] = useState<ManagedUser[]>([]);
-  const [history, setHistory] = useState<BanHistoryItem[]>([]);
-  const [currentUserId, setCurrentUserId] = useState("");
-  const [currentUserRole, setCurrentUserRole] = useState("");
+  const [users, setUsers] = useState<ManagedUser[]>(() => {
+    const cached = getCachedJson<BanManagementPayload>(BANS_ENDPOINT, 120_000);
+    return cached?.users ?? [];
+  });
+  const [history, setHistory] = useState<BanHistoryItem[]>(() => {
+    const cached = getCachedJson<BanManagementPayload>(BANS_ENDPOINT, 120_000);
+    return cached?.history ?? [];
+  });
+  const [currentUserId, setCurrentUserId] = useState<string>(() => {
+    const cached = getCachedJson<BanManagementPayload>(BANS_ENDPOINT, 120_000);
+    return cached?.currentUserId ?? "";
+  });
+  const [currentUserRole, setCurrentUserRole] = useState<string>(() => {
+    const cached = getCachedJson<BanManagementPayload>(BANS_ENDPOINT, 120_000);
+    return cached?.currentUserRole ?? "";
+  });
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => {
+    const cached = getCachedJson<BanManagementPayload>(BANS_ENDPOINT, 120_000);
+    return !cached;
+  });
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -52,26 +77,41 @@ export default function BanManagementPanel() {
   const [banDuration, setBanDuration] = useState<DurationPreset>("24");
 
   const silentNextRef = useRef(false);
+  const forceNextRef = useRef(false);
+
   const loadData = useCallback(async () => {
     const isSilent = silentNextRef.current;
-
+    const force = forceNextRef.current;
     silentNextRef.current = false;
+    forceNextRef.current = false;
 
-    if (!isSilent) setLoading(true);
+    const cached = getCachedJson<BanManagementPayload>(BANS_ENDPOINT, 120_000);
+    if (cached && !isSilent && !force) {
+      setUsers(cached.users || []);
+      setHistory(cached.history || []);
+      setCurrentUserId(cached.currentUserId || "");
+      setCurrentUserRole(cached.currentUserRole || "");
+      setLoading(false);
+    } else if (!isSilent) {
+      setLoading(true);
+    }
+
     setErrorMsg(null);
     try {
-      const res = await fetch("/api/admin/bans", { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Failed to load user moderation data.");
-        return;
-      }
+      const data = await fetchAndCacheJson<BanManagementPayload>(BANS_ENDPOINT, {
+        force: force || isSilent,
+        freshMs: 15_000,
+      });
       setUsers(data.users || []);
       setHistory(data.history || []);
       setCurrentUserId(data.currentUserId || "");
       setCurrentUserRole(data.currentUserRole || "");
-    } catch {
-      setErrorMsg("Network error while loading moderation data.");
+    } catch (err) {
+      if (!cached) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Network error while loading moderation data."
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -122,6 +162,7 @@ export default function BanManagementPanel() {
       );
       setBanTarget(null);
       setBanReason("");
+      forceNextRef.current = true;
       await loadData();
     } catch {
       setErrorMsg("Network error while banning user.");
@@ -146,6 +187,7 @@ export default function BanManagementPanel() {
         return;
       }
       setNoticeMsg(`Unbanned ${user.full_name || user.email}.`);
+      forceNextRef.current = true;
       await loadData();
     } catch {
       setErrorMsg("Network error while unbanning user.");
@@ -179,6 +221,7 @@ export default function BanManagementPanel() {
       if (banTarget?.id === user.id) {
         setBanTarget(null);
       }
+      forceNextRef.current = true;
       await loadData();
     } catch {
       setErrorMsg("Network error while removing user.");
@@ -320,7 +363,7 @@ export default function BanManagementPanel() {
                 minWidth: 210,
               }}
             />
-            <button className="btn secondary small" onClick={loadData} disabled={loading}>
+            <button className="btn secondary small" onClick={() => { forceNextRef.current = true; void loadData(); }} disabled={loading}>
               {loading ? "Refreshing..." : "Refresh"}
             </button>
           </div>
