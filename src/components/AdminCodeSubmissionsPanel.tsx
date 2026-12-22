@@ -309,21 +309,34 @@ export default function AdminCodeSubmissionsPanel({
 
   const handleExportCsv = useCallback(() => {
     if (filtered.length === 0) return;
-    const rows = filtered.map((s) => ({
-      Candidate: s.candidateName,
-      Email: s.candidateEmail,
-      Program: s.programName,
-      Question: s.questionTitle,
-      Difficulty: s.questionDifficulty,
-      Language: s.language,
-      PassedTests: s.passedTests,
-      TotalTests: s.totalTests,
-      Verdict: s.isCorrect ? "Correct" : "Incorrect",
-      AwardedPoints: s.awardedPoints,
-      SubmittedAt: s.createdAt,
-    }));
+    const headers = [
+      "Candidate",
+      "Email",
+      "Program",
+      "Question",
+      "Difficulty",
+      "Language",
+      "Passed Tests",
+      "Total Tests",
+      "Verdict",
+      "Awarded Points",
+      "Submitted At",
+    ];
+    const rows = filtered.map((s) => [
+      s.candidateName,
+      s.candidateEmail,
+      s.programName,
+      s.questionTitle,
+      s.questionDifficulty,
+      s.language,
+      s.passedTests,
+      s.totalTests,
+      s.isCorrect ? "Correct" : "Incorrect",
+      s.awardedPoints,
+      s.createdAt,
+    ]);
     const stamp = new Date().toISOString().slice(0, 10);
-    downloadCsv(`coderank-submissions-${stamp}.csv`, rows);
+    downloadCsv(`coderank-submissions-${stamp}.csv`, headers, rows);
   }, [filtered]);
 
   return (
