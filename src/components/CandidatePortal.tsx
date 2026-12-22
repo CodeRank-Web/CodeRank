@@ -200,6 +200,22 @@ export default function CandidatePortal({
             onClick={() => openTab("live")}
           >
             <span className="ico">🎙</span> Live room
+            {inLiveCall && (
+              <span
+                style={{
+                  marginLeft: "auto",
+                  fontSize: 10,
+                  fontWeight: 700,
+                  color: "#4ade80",
+                  background: "rgba(34, 197, 94, 0.16)",
+                  border: "1px solid rgba(34, 197, 94, 0.4)",
+                  padding: "1px 6px",
+                  borderRadius: 999,
+                }}
+              >
+                ● LIVE
+              </span>
+            )}
           </button>
           {(profile.role === "admin" || profile.role === "superadmin") && (
             <Link

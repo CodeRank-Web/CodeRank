@@ -208,11 +208,38 @@ export default function ProgramChatPanel({
     }
   }, [defaultProgramId, isAdmin, programs, selectedProgramId]);
 
+  const [unreadBelowCount, setUnreadBelowCount] = useState(0);
+  const prevMsgCountRef = useRef(0);
+
   const handleFeedScroll = useCallback(() => {
     const el = feedRef.current;
     if (!el) return;
-    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    isNearBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setUnreadBelowCount(0);
+    }
   }, []);
+
+  const jumpToLatest = useCallback(() => {
+    const el = feedRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+    isNearBottomRef.current = true;
+    setUnreadBelowCount(0);
+  }, []);
+
+  useEffect(() => {
+    const prev = prevMsgCountRef.current;
+    const next = messages.length;
+    prevMsgCountRef.current = next;
+    if (next > prev && prev > 0 && !isNearBottomRef.current) {
+      setUnreadBelowCount((c) => c + (next - prev));
+    } else if (next === 0 || isNearBottomRef.current) {
+      setUnreadBelowCount(0);
+    }
+  }, [messages.length]);
 
   const fetchMessages = useCallback(
     async (opts?: { silent?: boolean; incremental?: boolean }) => {
@@ -618,7 +645,8 @@ export default function ProgramChatPanel({
       )}
 
       {/* Message Feed */}
-      <div
+      <div style={{ position: "relative" }}>
+<div
         ref={feedRef}
         onScroll={handleFeedScroll}
         style={{
@@ -655,6 +683,26 @@ export default function ProgramChatPanel({
           })
         )}
         <div ref={bottomRef} />
+      </div>
+        {unreadBelowCount > 0 && (
+          <button
+            type="button"
+            className="btn small"
+            onClick={jumpToLatest}
+            style={{
+              position: "absolute",
+              bottom: 14,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 5,
+              borderRadius: 999,
+              padding: "6px 14px",
+              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.55)",
+            }}
+          >
+            ↓ {unreadBelowCount} new {unreadBelowCount === 1 ? "message" : "messages"}
+          </button>
+        )}
       </div>
 
       {/* Message Composer */}

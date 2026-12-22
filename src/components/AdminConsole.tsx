@@ -724,7 +724,7 @@ export default function AdminConsole({
     { id: "leaderboard", label: "Leaderboard", ico: "♛" },
     { id: "chat", label: "Program chat", ico: "💬" },
     { id: "zip_submissions", label: "Submissions & points", ico: "📦" },
-    { id: "live", label: "Live room", ico: "🎙" },
+    { id: "live", label: inLiveCall ? "Live room ●" : "Live room", ico: "🎙" },
     { id: "bans", label: "Bans & moderation", ico: "⛔" },
     { id: "settings", label: "Settings", ico: "⚙" },
   ];

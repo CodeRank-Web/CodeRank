@@ -10,31 +10,48 @@ export default function WorkspaceError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error("[CodeRank workspace error]", error);
+    console.error("[CodeRank Workspace Error]", error);
   }, [error]);
 
   return (
     <div
       style={{
         minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
+        display: "grid",
+        placeItems: "center",
         padding: 24,
+        background: "#060b14",
+        color: "#e2e8f0",
       }}
     >
-      <div className="panel" style={{ maxWidth: 460, width: "100%", textAlign: "center" }}>
-        <div className="eyebrow">SOMETHING WENT WRONG</div>
-        <h2 style={{ marginTop: 6 }}>Unable to load workspace</h2>
-        <p className="muted" style={{ fontSize: 13, marginBottom: 18 }}>
-          {error.message || "A temporary network or database error occurred."}
+      <div
+        className="panel"
+        style={{
+          maxWidth: 460,
+          width: "100%",
+          padding: 24,
+          textAlign: "center",
+          display: "grid",
+          gap: 12,
+        }}
+      >
+        <div className="eyebrow" style={{ color: "#f87171" }}>
+          WORKSPACE RECOVERY
+        </div>
+        <h2 style={{ margin: 0 }}>Something interrupted this view</h2>
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          {error.message || "A temporary network or rendering error occurred. Your drafts and session are safe."}
         </p>
-        <div className="actions" style={{ justifyContent: "center" }}>
-          <button className="btn" onClick={() => reset()}>
-            ↻ Try again
+        <div className="actions" style={{ justifyContent: "center", gap: 10, marginTop: 6 }}>
+          <button type="button" className="btn" onClick={() => reset()}>
+            Try Again
           </button>
-          <button className="btn secondary" onClick={() => window.location.reload()}>
-            Reload page
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => window.location.reload()}
+          >
+            Reload Page
           </button>
         </div>
       </div>

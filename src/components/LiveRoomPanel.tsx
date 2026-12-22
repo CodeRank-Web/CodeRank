@@ -1354,10 +1354,64 @@ export default function LiveRoomPanel({
   const [poppedOutNotice, setPoppedOutNotice] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pipMinimized, setPipMinimized] = useState(false);
+  const [pipPos, setPipPos] = useState<{ x: number; y: number } | null>(null);
+  const pipCardRef = useRef<HTMLDivElement | null>(null);
+  const pipDragRef = useRef<{
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+  } | null>(null);
 
   useEffect(() => {
     onCallStateChange?.(Boolean(session));
   }, [session, onCallStateChange]);
+
+  // Warn before accidentally closing/reloading the browser tab during an active call
+  useEffect(() => {
+    if (!session) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [session]);
+
+  const handlePipPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    const card = pipCardRef.current;
+    if (!card) return;
+    const rect = card.getBoundingClientRect();
+    pipDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: rect.left,
+      origY: rect.top,
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const drag = pipDragRef.current;
+      const el = pipCardRef.current;
+      if (!drag || !el) return;
+      const w = el.offsetWidth || 360;
+      const h = el.offsetHeight || 260;
+      const maxX = Math.max(8, window.innerWidth - w - 8);
+      const maxY = Math.max(8, window.innerHeight - h - 8);
+      const nextX = Math.min(maxX, Math.max(8, drag.origX + (ev.clientX - drag.startX)));
+      const nextY = Math.min(maxY, Math.max(8, drag.origY + (ev.clientY - drag.startY)));
+      setPipPos({ x: nextX, y: nextY });
+    };
+
+    const onUp = () => {
+      pipDragRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -1606,6 +1660,7 @@ export default function LiveRoomPanel({
     const dockedActive = Boolean(isDocked && !isPopup);
     return (
       <div
+        ref={dockedActive ? pipCardRef : undefined}
         className={isPopup || dockedActive ? undefined : "panel"}
         style={
           isPopup
@@ -1620,8 +1675,9 @@ export default function LiveRoomPanel({
             : dockedActive
             ? {
                 position: "fixed",
-                right: 18,
-                bottom: 18,
+                ...(pipPos
+                  ? { left: pipPos.x, top: pipPos.y }
+                  : { right: 18, bottom: 18 }),
                 width: pipMinimized ? 315 : 390,
                 maxWidth: "calc(100vw - 24px)",
                 zIndex: 9998,
@@ -1638,6 +1694,9 @@ export default function LiveRoomPanel({
       >
         {dockedActive ? (
           <div
+            onPointerDown={handlePipPointerDown}
+            onDoubleClick={() => setPipPos(null)}
+            title="Drag to move · Double-click to snap back"
             style={{
               display: "flex",
               alignItems: "center",
@@ -1646,6 +1705,9 @@ export default function LiveRoomPanel({
               padding: "8px 10px",
               background: "#0f172a",
               borderBottom: "1px solid var(--line)",
+              cursor: "grab",
+              userSelect: "none",
+              touchAction: "none",
             }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>

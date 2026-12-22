@@ -157,6 +157,7 @@ export default function CandidateQuestionBankPanel() {
 
   const [language, setLanguage] = useState("javascript");
   const [code, setCode] = useState(() => getDefaultTemplate("javascript"));
+  const [draftSaved, setDraftSaved] = useState(false);
   const [customInput, setCustomInput] = useState("");
   const [running, setRunning] = useState<"run" | "submit" | null>(null);
 
@@ -271,9 +272,11 @@ export default function CandidateQuestionBankPanel() {
   // Debounced localStorage draft auto-save per (questionId, language)
   useEffect(() => {
     if (!selectedId) return;
+    setDraftSaved(false);
     const timer = setTimeout(() => {
       writeLocalDraft(selectedId, language, code);
       writeLocalDraftLang(selectedId, language);
+      setDraftSaved(true);
     }, 400);
     return () => clearTimeout(timer);
   }, [selectedId, language, code]);
@@ -848,11 +851,29 @@ export default function CandidateQuestionBankPanel() {
                     <button
                       type="button"
                       className="btn secondary small"
-                      onClick={() => setCode(getDefaultTemplate(language))}
-                      title="Reset editor to language starter template"
+                      onClick={() => {
+                        if (selectedId) clearLocalDraft(selectedId, language);
+                        setCode(selectedQuestion?.starterCode || getDefaultTemplate(language));
+                        setDraftSaved(false);
+                      }}
+                      title="Reset editor to starter template and clear local draft"
                     >
                       Reset Template
                     </button>
+                    {draftSaved && (
+                      <span
+                        style={{
+                          fontSize: 11,
+                          color: "#86efac",
+                          background: "rgba(34, 197, 94, 0.12)",
+                          border: "1px solid rgba(34, 197, 94, 0.3)",
+                          borderRadius: 999,
+                          padding: "2px 8px",
+                        }}
+                      >
+                        ✓ Draft saved
+                      </span>
+                    )}
                   </div>
 
                   <div className="actions" style={{ gap: 8 }}>
