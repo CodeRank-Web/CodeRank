@@ -9,6 +9,7 @@ import CandidateTasksPanel from "@/components/CandidateTasksPanel";
 import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
 const CandidateQuestionBankPanel = dynamic(() => import("@/components/CandidateQuestionBankPanel"), { ssr: false, loading: () => <div className="panel"><div className="empty">Loading Question Bank & Editor...</div></div> });
 import ProgramChatPanel from "@/components/ProgramChatPanel";
+import WorldviewPanel from "@/components/WorldviewPanel";
 import type { Profile } from "@/lib/types";
 import { fetchAndCacheJson } from "@/lib/clientCache";
 
@@ -56,12 +57,13 @@ export default function CandidatePortal({
   initialPoints?: number;
   initialRankTitle?: string;
 }) {
-  type PortalTab = "tasks" | "questions" | "leaderboard" | "chat" | "live";
+  type PortalTab = "tasks" | "questions" | "leaderboard" | "worldview" | "chat" | "live";
   const [tab, setTab] = useState<PortalTab>("tasks");
   const [visitedTabs, setVisitedTabs] = useState<Record<PortalTab, boolean>>({
     tasks: true,
     questions: false,
     leaderboard: false,
+    worldview: false,
     chat: false,
     live: false,
   });
@@ -96,11 +98,16 @@ export default function CandidatePortal({
       tasks: "My Tasks",
       questions: "Question Bank",
       leaderboard: "Leaderboard",
+      worldview: "Worldview",
       chat: "Program Chat",
       live: "Live Room",
     };
     document.title = `${inLiveCall ? "🔴 " : ""}${labels[tab] || "Portal"} · CodeRank`;
   }, [tab, inLiveCall]);
+
+  const prefetchWorldview = useCallback(() => {
+    void fetchAndCacheJson("/api/worldview").catch(() => null);
+  }, []);
 
   const prefetchLiveRoom = useCallback(() => {
     void import("@/components/LiveRoomPanel");
@@ -175,6 +182,15 @@ export default function CandidatePortal({
             onClick={() => openTab("chat")}
           >
             <span className="ico">💬</span> Program chat
+          </button>
+          <button
+            type="button"
+            className={tab === "worldview" ? "active" : ""}
+            onMouseEnter={prefetchWorldview}
+            onFocus={prefetchWorldview}
+            onClick={() => openTab("worldview")}
+          >
+            <span className="ico">🌐</span> Worldview
           </button>
           <button
             type="button"
@@ -258,6 +274,8 @@ export default function CandidatePortal({
                 ? "Question Bank"
                 : tab === "leaderboard"
                 ? "Leaderboard"
+                : tab === "worldview"
+                ? "Worldview"
                 : tab === "chat"
                 ? "Program Chat"
                 : "Live Room"}
@@ -278,10 +296,13 @@ export default function CandidatePortal({
           <button className={tab === "questions" ? "active" : ""} onClick={() => setTab("questions")}>
             Question bank
           </button>
-          <button className={tab === "leaderboard" ? "active" : ""} onClick={() => setTab("leaderboard")}>
+          <button className={tab === "leaderboard" ? "active" : ""} onClick={() => openTab("leaderboard")}>
             Leaderboard
           </button>
-          <button className={tab === "chat" ? "active" : ""} onClick={() => setTab("chat")}>
+          <button className={tab === "worldview" ? "active" : ""} onClick={() => openTab("worldview")}>
+            Worldview
+          </button>
+          <button className={tab === "chat" ? "active" : ""} onClick={() => openTab("chat")}>
             Program chat
           </button>
           <button className={tab === "live" ? "active" : ""} onClick={() => setTab("live")}>
@@ -335,6 +356,22 @@ export default function CandidatePortal({
                 <span className="pill">● {livePoints} pts</span>
               </div>
               <PointsLeaderboardPanel programId={profile.program_id ?? ""} />
+            </section>
+          )}
+
+          {visitedTabs.worldview && (
+            <section style={{ display: tab === "worldview" ? "block" : "none" }}>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">GLOBAL DIRECTORY</div>
+                  <h1>Worldview</h1>
+                  <p className="sub">
+                    Explore every member across all programs — candidates, admins, and superadmins.
+                  </p>
+                </div>
+                <span className="pill">🌐 All Programs</span>
+              </div>
+              <WorldviewPanel />
             </section>
           )}
 

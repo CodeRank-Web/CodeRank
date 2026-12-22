@@ -16,6 +16,7 @@ import BanManagementPanel from "@/components/BanManagementPanel";
 import AdminTaskManagerPanel from "@/components/AdminTaskManagerPanel";
 import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
 import ProgramChatPanel from "@/components/ProgramChatPanel";
+import WorldviewPanel from "@/components/WorldviewPanel";
 import type {
   Program,
   Profile,
@@ -30,6 +31,7 @@ type AdminTab =
   | "questions"
   | "submissions"
   | "leaderboard"
+  | "worldview"
   | "tasks"
   | "chat"
   | "zip_submissions"
@@ -698,6 +700,7 @@ export default function AdminConsole({
       questions: "Question Bank",
       submissions: "Submissions",
       leaderboard: "Leaderboard",
+      worldview: "Worldview",
       tasks: "Task Manager",
       chat: "Program Chat",
       zip_submissions: "ZIP Submissions",
@@ -714,6 +717,7 @@ export default function AdminConsole({
     { id: "overview", label: "Overview", ico: "▦" },
     { id: "programs", label: "Programs", ico: "◈", badge: programs.length },
     { id: "candidates", label: "Candidates", ico: "♙", badge: pendingCount },
+    { id: "worldview", label: "Worldview", ico: "🌐" },
     { id: "questions", label: "Question bank", ico: "▤" },
     { id: "submissions", label: "Submissions", ico: "▣" },
     { id: "tasks", label: "Task manager", ico: "📋" },
@@ -1445,6 +1449,22 @@ export default function AdminConsole({
             </section>
           )}
           {/* LIVE ROOM (MODULE 2: LIVEKIT VOICE, HD VIDEO & 1080P SCREEN SHARE) */}
+          {(visitedTabs.worldview || tab === "worldview") && (
+            <section style={{ display: tab === "worldview" ? "block" : "none" }}>
+              <div className="page-head">
+                <div>
+                  <div className="eyebrow">GLOBAL DIRECTORY</div>
+                  <h1>Worldview</h1>
+                  <p className="sub">
+                    Every approved member across all programs — candidates, admins, and superadmins.
+                  </p>
+                </div>
+                <span className="pill">🌐 All Programs</span>
+              </div>
+              <WorldviewPanel />
+            </section>
+          )}
+
           {(tab === "live" || inLiveCall) && (
             <>
               {tab === "live" && (
