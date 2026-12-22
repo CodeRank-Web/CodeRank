@@ -1,7 +1,7 @@
 "use client";
 
 import { createClient } from "@/lib/supabase/client";
-import { fetchAndCacheJson } from "@/lib/clientCache";
+import { fetchAndCacheJson, getCachedJson, setCachedJson } from "@/lib/clientCache";
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
@@ -94,6 +94,43 @@ export interface AdminInitialData {
   deferredHydration?: boolean;
 }
 
+const PROGRAMMING_LANGUAGES = [
+  "JavaScript", "TypeScript", "Python", "C++", "C", "Java", "C#", "Go", "Rust", "Kotlin",
+  "Swift", "Dart", "PHP", "Ruby", "Scala", "R", "Perl", "Lua", "Bash", "SQL",
+  "Haskell", "Elixir", "Erlang", "Clojure", "OCaml", "F#", "Groovy", "Zig", "Nim", "Crystal",
+  "D", "Julia", "Pascal", "Fortran", "Lisp", "Prolog", "COBOL", "Objective-C", "Visual Basic.NET", "Assembly",
+] as const;
+
+const ALL_LANGUAGE_OPTIONS = ["All", ...PROGRAMMING_LANGUAGES] as const;
+
+function isLanguageChecked(selected: string[], lang: string): boolean {
+  const isLegacyAllOnly = selected.length === 1 && selected[0] === "All";
+  if (lang === "All") {
+    return isLegacyAllOnly || PROGRAMMING_LANGUAGES.every((l) => selected.includes(l));
+  }
+  return isLegacyAllOnly || selected.includes(lang);
+}
+
+function toggleLanguageSelection(current: string[], lang: string, checked: boolean): string[] {
+  const isLegacyAllOnly = current.length === 1 && current[0] === "All";
+  const base = isLegacyAllOnly
+    ? [...PROGRAMMING_LANGUAGES]
+    : current.filter((x) => x !== "All");
+
+  if (lang === "All") {
+    return checked ? ["All", ...PROGRAMMING_LANGUAGES] : [];
+  }
+
+  const next = checked
+    ? Array.from(new Set([...base, lang]))
+    : base.filter((x) => x !== lang);
+
+  if (PROGRAMMING_LANGUAGES.every((l) => next.includes(l))) {
+    return ["All", ...PROGRAMMING_LANGUAGES];
+  }
+  return next;
+}
+
 export default function AdminConsole({
   adminProfile,
   initialData,
@@ -166,7 +203,7 @@ export default function AdminConsole({
   const [qTitle, setQTitle] = useState("");
   const [qDifficulty, setQDifficulty] = useState<"Easy" | "Medium" | "Hard">("Medium");
   const [qStatement, setQStatement] = useState("");
-  const [qLanguages, setQLanguages] = useState<string[]>(["All"]);
+  const [qLanguages, setQLanguages] = useState<string[]>(() => ["All", ...PROGRAMMING_LANGUAGES]);
   const [qPoints, setQPoints] = useState(10);
   const [qSampleIn, setQSampleIn] = useState("");
   const [qSampleOut, setQSampleOut] = useState("");
@@ -408,9 +445,18 @@ export default function AdminConsole({
         .catch(() => {});
     } else if (tab === "settings" && !settingsLoadedRef.current) {
       settingsLoadedRef.current = true;
-      void fetch("/api/admin/settings", { cache: "no-store" })
-        .then(async (res) => {
-          if (res.ok) setSettings((await res.json()).settings ?? null);
+      const cached = getCachedJson<{ settings?: PlatformSettings }>("/api/admin/settings", 120_000);
+      if (cached?.settings) {
+        setSettings(cached.settings);
+      }
+      void fetchAndCacheJson<{ settings?: PlatformSettings }>("/api/admin/settings", {
+        freshMs: 60_000,
+      })
+        .then((data) => {
+          if (data.settings) {
+        setSettings(data.settings);
+        setCachedJson("/api/admin/settings", { settings: data.settings });
+      }
         })
         .catch(() => {});
     }
@@ -753,6 +799,10 @@ export default function AdminConsole({
   const crumbLabel = navItems.find((n) => n.id === tab)?.label ?? "Overview";
 
   const handleTabPrefetch = useCallback((tabId: string) => {
+    if (tabId === "settings") {
+      void fetchAndCacheJson("/api/admin/settings", { freshMs: 60_000 }).catch(() => {});
+      return;
+    }
     if (tabId === "live") {
       prefetchLiveRoom();
       return;
@@ -1211,14 +1261,14 @@ export default function AdminConsole({
                   <div className="field">
                     <label>Allowed languages</label>
                     <div className="actions">
-                      {["All", "JavaScript", "TypeScript", "Python", "C++", "C", "Java", "C#", "Go", "Rust", "Kotlin", "Swift", "Dart", "PHP", "Ruby", "Scala", "R", "Perl", "Lua", "Bash", "SQL", "Haskell", "Elixir", "Erlang", "Clojure", "OCaml", "F#", "Groovy", "Zig", "Nim", "Crystal", "D", "Julia", "Pascal", "Fortran", "Lisp", "Prolog", "COBOL", "Objective-C", "Visual Basic.NET", "Assembly"].map((lang) => (
+                      {ALL_LANGUAGE_OPTIONS.map((lang) => (
                         <label className="checkbox-pill" key={lang}>
                           <input
                             type="checkbox"
-                            checked={qLanguages.includes(lang)}
+                            checked={isLanguageChecked(qLanguages, lang)}
                             onChange={(e) =>
                               setQLanguages((prev) =>
-                                e.target.checked ? [...prev, lang] : prev.filter((x) => x !== lang)
+                                toggleLanguageSelection(prev, lang, e.target.checked)
                               )
                             }
                           />
@@ -1328,7 +1378,7 @@ export default function AdminConsole({
                         <tr key={q.id}>
                           <td><strong>{q.title}</strong></td>
                           <td>{q.difficulty}</td>
-                          <td className="muted">{q.allowed_languages.join(", ")}</td>
+                          <td className="muted">{q.allowed_languages.includes("All") ? "All" : q.allowed_languages.join(", ")}</td>
                           <td className="muted">{q.test_cases?.length ?? 0} cases</td>
                           <td>{q.points}</td>
                           <td>
@@ -1604,17 +1654,19 @@ export default function AdminConsole({
                 <h3>Supported programming languages</h3>
                 <p className="hint">Executed via OnlineCompiler.io isolated gVisor sandboxes.</p>
                 <div className="actions">
-                  {["All", "JavaScript", "TypeScript", "Python", "C++", "C", "Java", "C#", "Go", "Rust", "Kotlin", "Swift", "Dart", "PHP", "Ruby", "Scala", "R", "Perl", "Lua", "Bash", "SQL", "Haskell", "Elixir", "Erlang", "Clojure", "OCaml", "F#", "Groovy", "Zig", "Nim", "Crystal", "D", "Julia", "Pascal", "Fortran", "Lisp", "Prolog", "COBOL", "Objective-C", "Visual Basic.NET", "Assembly"].map((lang) => (
+                  {ALL_LANGUAGE_OPTIONS.map((lang) => (
                     <label className="checkbox-pill" key={lang}>
                       <input
                         type="checkbox"
-                        checked={settings.supported_languages.includes(lang)}
+                        checked={isLanguageChecked(settings.supported_languages, lang)}
                         onChange={(e) =>
                           setSettings({
                             ...settings,
-                            supported_languages: e.target.checked
-                              ? [...settings.supported_languages, lang]
-                              : settings.supported_languages.filter((x) => x !== lang),
+                            supported_languages: toggleLanguageSelection(
+                              settings.supported_languages,
+                              lang,
+                              e.target.checked
+                            ),
                           })
                         }
                       />
