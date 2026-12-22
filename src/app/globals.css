@@ -1,15 +1,17 @@
 :root {
-  --bg: #0b1020;
-  --panel: #121a2d;
-  --panel2: #18233a;
-  --line: #26334d;
-  --text: #edf3ff;
-  --muted: #91a0ba;
-  --blue: #6d8cff;
-  --cyan: #54d6d0;
-  --green: #45c49a;
-  --amber: #f2bd62;
-  --red: #f07886;
+  --bg: #070b09;
+  --panel: #0d1511;
+  --panel2: #13201a;
+  --line: #1e3329;
+  --text: #ecfdf5;
+  --muted: #86a395;
+  --blue: #10b981;
+  --cyan: #34d399;
+  --green: #10b981;
+  --amber: #f59e0b;
+  --red: #f43f5e;
+  --font-ui: var(--font-space-grotesk), ui-sans-serif, system-ui, -apple-system, Segoe UI, Arial, sans-serif;
+  --font-code: var(--font-ibm-plex-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 * {
@@ -19,9 +21,16 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(16, 185, 129, 0.08), transparent 65%),
+    linear-gradient(to right, rgba(16, 185, 129, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(16, 185, 129, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 32px 32px, 32px 32px;
+  background-attachment: fixed;
   color: var(--text);
-  font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Arial, sans-serif;
+  font: 14px/1.5 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
 }
 
 a {
@@ -51,7 +60,7 @@ button:disabled {
 .sidebar {
   width: 245px;
   flex-shrink: 0;
-  background: #0e1628;
+  background: #09100d;
   border-right: 1px solid var(--line);
   padding: 24px 16px;
   display: flex;
@@ -72,16 +81,16 @@ button:disabled {
   width: 34px;
   height: 34px;
   border-radius: 11px;
-  background: linear-gradient(135deg, var(--blue), var(--cyan));
+  background: linear-gradient(135deg, var(--blue), var(--amber));
   display: grid;
   place-items: center;
-  color: #081225;
+  color: #04150e;
   font-weight: 900;
   flex-shrink: 0;
 }
 
 .nav-label {
-  color: #65748f;
+  color: #5b786a;
   text-transform: uppercase;
   font-size: 10px;
   letter-spacing: 1.5px;
@@ -106,8 +115,12 @@ button:disabled {
 
 .nav button.active,
 .nav button:hover {
-  background: #1b2944;
-  color: #ffffff;
+  background: rgba(16, 185, 129, 0.14);
+  color: #ecfdf5;
+}
+
+.nav button.active {
+  box-shadow: inset 2px 0 0 var(--blue);
 }
 
 .nav .ico {
@@ -130,7 +143,9 @@ button:disabled {
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: #34466c;
+  background: #163326;
+  color: #a7f3d0;
+  border: 1px solid rgba(16, 185, 129, 0.35);
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -156,7 +171,8 @@ main {
   align-items: center;
   justify-content: space-between;
   padding: 0 32px;
-  background: #0d1425;
+  background: rgba(9, 16, 13, 0.92);
+  backdrop-filter: blur(8px);
   gap: 12px;
 }
 
@@ -215,12 +231,12 @@ main {
 
 /* Buttons */
 .btn {
-  border: 0;
+  border: 1px solid rgba(16, 185, 129, 0.45);
   border-radius: 9px;
   padding: 10px 15px;
   background: var(--blue);
-  color: #ffffff;
-  font-weight: 600;
+  color: #04150e;
+  font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -238,12 +254,15 @@ main {
 }
 
 .btn.success {
-  background: #1c6e5a;
+  background: #059669;
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #ecfdf5;
 }
 
 .btn.danger {
-  background: #6e2432;
-  color: #ffdce2;
+  background: rgba(244, 63, 94, 0.16);
+  border-color: rgba(244, 63, 94, 0.42);
+  color: #fda4af;
 }
 
 .btn.small {
@@ -885,4 +904,54 @@ main section {
 
 .mobile-nav button {
   flex: 0 0 auto;
+}
+
+
+/* === Emerald Terminal Polish === */
+code, pre, kbd, samp, .mono, .cm-editor, .cm-content, .cm-scroller {
+  font-family: var(--font-code) !important;
+}
+
+.card, .panel {
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 0 rgba(16, 185, 129, 0.06);
+}
+
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--blue) !important;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
+.pill {
+  background: rgba(19, 32, 26, 0.75);
+  font-variant-numeric: tabular-nums;
+}
+
+td, .stat-val {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Slim dark-emerald scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #1e3329 #070b09;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #070b09;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1e3329;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2b4c3d;
 }
