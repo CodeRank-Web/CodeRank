@@ -18,7 +18,7 @@ export const SUPPORTED_LANGUAGES: LanguageSpec[] = [
     judge0Patterns: ["javascript (node.js", "javascript"],
     wandboxLang: "JavaScript",
     template:
-      "// Read input from INPUT or readline(), print output with console.log()\nconst input = INPUT.trim();\nconsole.log(input);\n",
+      'const fs = require("fs");\nconst input = fs.readFileSync(0, "utf8").trim();\nconsole.log(input);\n',
   },
   {
     id: "typescript",

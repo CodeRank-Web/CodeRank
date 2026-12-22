@@ -120,7 +120,7 @@ export async function POST(request: Request) {
   const auth = await requireApprovedUser();
   if (auth.error) return auth.error;
 
-  const rl = checkRateLimit(`chat:${auth.profile.id}`, 5, 10_000);
+  const rl = await checkRateLimit(`chat:${auth.profile.id}`, 5, 10_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `You are sending messages too fast. Wait ${rl.retryAfterSec}s.` },

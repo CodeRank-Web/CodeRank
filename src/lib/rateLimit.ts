@@ -1,3 +1,5 @@
+import { createAdminClient } from "@/lib/supabase/admin";
+
 interface BucketEntry {
   timestamps: number[];
 }
@@ -18,11 +20,7 @@ function pruneOldEntries(now: number) {
   }
 }
 
-/**
- * In-memory sliding-window rate limiter per key.
- * Returns { allowed: true } or { allowed: false, retryAfterSec }.
- */
-export function checkRateLimit(
+function checkRateLimitInMemory(
   key: string,
   maxRequests: number,
   windowMs: number
@@ -43,6 +41,37 @@ export function checkRateLimit(
   entry.timestamps.push(now);
   buckets.set(key, entry);
   return { allowed: true, retryAfterSec: 0 };
+}
+
+/**
+ * Shared Postgres-backed rate limiter across Vercel serverless instances.
+ * Falls back to in-memory limiting only if the Postgres RPC is not yet deployed.
+ */
+export async function checkRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): Promise<{ allowed: boolean; retryAfterSec: number }> {
+  try {
+    const admin = createAdminClient();
+    const { data, error } = await admin.rpc("check_rate_limit", {
+      p_key: key,
+      p_max_requests: maxRequests,
+      p_window_ms: windowMs,
+    });
+
+    if (!error && data && typeof data === "object") {
+      const rec = data as { allowed?: boolean; retry_after_sec?: number };
+      return {
+        allowed: Boolean(rec.allowed),
+        retryAfterSec: Number(rec.retry_after_sec ?? 0) || 0,
+      };
+    }
+  } catch {
+    // Fall back to in-memory limiter if RPC is unavailable
+  }
+
+  return checkRateLimitInMemory(key, maxRequests, windowMs);
 }
 
 export function sanitizePlainText(input: string, maxLen: number): string {

@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
 import { getQuestionDifficultyPoints } from "@/lib/questionPoints";
-import { executeCode } from "@/lib/codeRunner";
+import { executeCode, executeTestSuite } from "@/lib/codeRunner";
 import { normalizeLanguageId } from "@/lib/languages";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkRateLimit } from "@/lib/rateLimit";
@@ -123,7 +123,7 @@ export async function POST(request: Request) {
 
   // Per-user cooldown rate limit (4s for run, 8s for submit)
   const cooldownMs = mode === "submit" ? 8000 : 4000;
-  const rl = checkRateLimit(`code-exec:${auth.profile.id}:${mode}`, 1, cooldownMs);
+  const rl = await checkRateLimit(`code-exec:${auth.profile.id}:${mode}`, 1, cooldownMs);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Please wait ${rl.retryAfterSec}s before running again.` },
@@ -233,73 +233,53 @@ export async function POST(request: Request) {
   const capturedOutputs: string[] = [];
   const capturedErrors: string[] = [];
 
-  // Run up to 10 test cases in parallel per batch
-  const CONCURRENCY = 10;
-  const execResults: Array<Awaited<ReturnType<typeof executeCode>>> = new Array(allCases.length);
-
-  for (let start = 0; start < allCases.length; start += CONCURRENCY) {
-    const batch = allCases.slice(start, start + CONCURRENCY);
-    const batchResults = await Promise.all(
-      batch.map((tc) => executeCode(language, code, tc.input))
+  // Judge all test cases via OnlineCompiler.io /api/run-tests/ (compiles once, respects hidden tests)
+  const suite = await executeTestSuite(language, code, allCases);
+  if (suite.infraError) {
+    return NextResponse.json(
+      {
+        error:
+          suite.infraMessage ||
+          "Execution sandbox was temporarily busy. Your submission was not marked wrong — please click Submit again.",
+      },
+      { status: 503 }
     );
-    for (let j = 0; j < batchResults.length; j += 1) {
-      execResults[start + j] = batchResults[j];
-    }
+  }
 
-    // Fail fast if every case in the batch failed with the same compile/syntax error
-    const firstErr = batchResults[0]?.stderr?.trim();
-    if (
-      firstErr &&
-      !batchResults[0].infraError &&
-      batchResults.every((r) => !r.infraError && !r.stdout && r.stderr.trim() === firstErr)
-    ) {
-      for (let rest = start + batchResults.length; rest < allCases.length; rest += 1) {
-        execResults[rest] = batchResults[0];
-      }
-      break;
-    }
+  if (suite.compileError) {
+    capturedErrors.push(suite.compileError);
   }
 
   let visibleIndex = 0;
   for (let i = 0; i < allCases.length; i += 1) {
     const tc = allCases[i];
-    const exec = execResults[i];
-    if (exec.infraError) {
-      return NextResponse.json(
-        {
-          error:
-            "Execution sandbox was temporarily busy. Your submission was not marked wrong — please click Submit again.",
-        },
-        { status: 503 }
-      );
-    }
+    const outcome = suite.results[i];
+    const passed = Boolean(outcome?.passed);
 
-    const passed = !exec.stderr && normalizeOut(exec.stdout) === normalizeOut(tc.expectedOutput);
     if (passed) {
       passedCount += 1;
       if (tc.isHidden) hiddenPassed += 1;
       else visiblePassed += 1;
     }
 
-    // Only expose stdout for visible cases (never leak hidden inputs/outputs)
+    // Only expose stdout/stderr for visible cases (never leak hidden inputs, outputs, or stderr)
     if (!tc.isHidden) {
       visibleIndex += 1;
       if (visibleCasesCount > 1) {
-        capturedOutputs.push(`[Case ${visibleIndex}] ${exec.stdout || "(no output)"}`);
+        capturedOutputs.push(`[Case ${visibleIndex}] ${outcome?.stdout || "(no output)"}`);
       } else {
-        capturedOutputs.push(exec.stdout || "");
+        capturedOutputs.push(outcome?.stdout || "");
       }
-    }
-
-    if (exec.stderr) {
-      capturedErrors.push(exec.stderr);
+      if (outcome?.stderr) {
+        capturedErrors.push(outcome.stderr);
+      }
     }
   }
 
   const combinedStdout = capturedOutputs.join("\n").trim();
   const combinedStderr = Array.from(new Set(capturedErrors)).join("\n").trim();
 
-  const solvedNow = passedCount === totalTests && !combinedStderr;
+  const solvedNow = passedCount === totalTests && !suite.compileError;
   const verdict: "Correct" | "Incorrect" = solvedNow ? "Correct" : "Incorrect";
 
   const difficultyPoints = getQuestionDifficultyPoints(qObj.difficulty ?? qObj.level);
@@ -321,53 +301,56 @@ export async function POST(request: Request) {
   const practiceNote = isPracticeReSolve ? " [Practice re-solve · 0 pts]" : "";
   const summaryText = `Test runner: passed ${passedCount}/${totalTests} cases (Visible: ${visiblePassed}/${visibleCasesCount}, Hidden: ${hiddenPassed}/${hiddenCasesCount}).${practiceNote}`;
 
-  // Protect previously accepted solution if a practice attempt fails; run DB writes in parallel
+  // Protect previously accepted solution if a practice attempt fails; verify both DB writes succeed
   const shouldUpsertSolution = !previouslySolved || solvedNow;
-  const dbWrites: Array<PromiseLike<unknown>> = [
-    admin
-      .from("question_submission_logs")
-      .insert({
-        question_id: questionId,
-        candidate_id: auth.profile.id,
-        program_id: auth.profile.program_id || qProg || null,
-        language,
-        code,
-        code_hash: codeHash,
-        stdout: combinedStdout,
-        stderr: combinedStderr,
-        passed_tests: passedCount,
-        total_tests: totalTests,
-        is_correct: solvedNow,
-        verdict,
-        ai_provider: "test-runner",
-        ai_quality_score: null,
-        ai_analysis: summaryText,
-        ai_cached: false,
-        awarded_points: newlyEarnedPoints,
-      })
-      .then(() => {}, () => {}),
-  ];
+  const [logRes, solRes] = await Promise.all([
+    admin.from("question_submission_logs").insert({
+      question_id: questionId,
+      candidate_id: auth.profile.id,
+      program_id: auth.profile.program_id || qProg || null,
+      language,
+      code,
+      code_hash: codeHash,
+      stdout: combinedStdout,
+      stderr: combinedStderr,
+      passed_tests: passedCount,
+      total_tests: totalTests,
+      is_correct: solvedNow,
+      verdict,
+      ai_provider: "test-runner",
+      ai_quality_score: null,
+      ai_analysis: summaryText,
+      ai_cached: false,
+      awarded_points: newlyEarnedPoints,
+    }),
+    shouldUpsertSolution
+      ? admin.from("question_solutions").upsert(
+          {
+            question_id: questionId,
+            candidate_id: auth.profile.id,
+            language,
+            code,
+            passed_tests: passedCount,
+            total_tests: totalTests,
+            solved: finalSolved,
+            awarded_points: finalPoints,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "question_id,candidate_id" }
+        )
+      : Promise.resolve({ error: null }),
+  ]);
 
-  if (shouldUpsertSolution) {
-    dbWrites.push(
-      admin.from("question_solutions").upsert(
-        {
-          question_id: questionId,
-          candidate_id: auth.profile.id,
-          language,
-          code,
-          passed_tests: passedCount,
-          total_tests: totalTests,
-          solved: finalSolved,
-          awarded_points: finalPoints,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "question_id,candidate_id" }
-      )
+  if (logRes.error || solRes.error) {
+    console.error("Failed to persist submission:", {
+      logError: logRes.error?.message,
+      solutionError: solRes.error?.message,
+    });
+    return NextResponse.json(
+      { error: "Your code ran, but we could not save the submission. Please click Submit again." },
+      { status: 500 }
     );
   }
-
-  await Promise.all(dbWrites);
 
   // Only recompute & invalidate profile/leaderboard points when new points were actually earned
   if (newlyEarnedPoints > 0) {

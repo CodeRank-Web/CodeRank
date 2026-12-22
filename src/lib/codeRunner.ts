@@ -1,5 +1,4 @@
-import vm from "node:vm";
-import { getLanguageSpec, normalizeLanguageId } from "@/lib/languages";
+import { normalizeLanguageId } from "@/lib/languages";
 
 export interface ExecResult {
   stdout: string;
@@ -9,370 +8,359 @@ export interface ExecResult {
   engine?: string;
 }
 
-interface Judge0Lang {
-  id: number;
-  name: string;
+export interface SuiteTestInput {
+  input: string;
+  expectedOutput: string;
+  isHidden?: boolean;
 }
 
-interface WandboxCompiler {
-  name: string;
-  language: string;
-  version?: string;
+export interface SuiteTestOutcome {
+  passed: boolean;
+  isHidden: boolean;
+  verdict: string;
+  stdout: string;
+  stderr: string;
 }
 
-let judge0Cache: { fetchedAt: number; langs: Judge0Lang[] } | null = null;
-let wandboxCache: { fetchedAt: number; compilers: WandboxCompiler[] } | null = null;
-const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+export interface SuiteExecResult {
+  infraError?: boolean;
+  infraMessage?: string;
+  compileError: string;
+  results: SuiteTestOutcome[];
+  engine: string;
+}
 
-const INFRA_ERROR_PATTERNS = [
-  /oci runtime error/i,
-  /\bcrun:/i,
-  /runc:/i,
-  /clone:\s*resource temporarily unavailable/i,
-  /fork:\s*resource temporarily unavailable/i,
-  /resource temporarily unavailable/i,
-  /cannot fork/i,
-  /too many open files/i,
-  /failed to create container/i,
-  /box.*failed/i,
-  /internal error/i,
-  /service unavailable/i,
-  /bad gateway/i,
-  /gateway timeout/i,
-];
+const API_BASE = (
+  process.env.ONLINECOMPILER_API_URL?.trim() || "https://api.onlinecompiler.io"
+).replace(/\/+$/, "");
+
+const DEFAULT_TIME_LIMIT_SEC = 5;
+const DEFAULT_MEMORY_LIMIT_MB = 256;
+const MAX_TESTS_PER_REQUEST = 32; // OnlineCompiler.io Free plan limit
+
+interface CompilerCatalogItem {
+  id: string;
+  name?: string;
+  language?: string;
+}
+
+let compilerCache: { fetchedAt: number; items: CompilerCatalogItem[] } | null = null;
+const CACHE_TTL_MS = 60 * 60 * 1000;
+
+const STATIC_COMPILER_FALLBACKS: Record<string, string> = {
+  python: "python-3.14",
+  javascript: "nodejs-22",
+  typescript: "typescript-5.8",
+  cpp: "g++-15",
+  c: "gcc-15",
+  java: "openjdk-25",
+  csharp: "dotnet-csharp-9",
+  go: "go-1.26",
+  rust: "rust-1.85",
+  php: "php-8.4",
+  ruby: "ruby-3.4",
+  kotlin: "kotlin-2.1",
+  swift: "swift-6.0",
+  sql: "sqlite-3",
+  bash: "bash-5.2",
+  r: "r-4.4",
+  lua: "lua-5.4",
+  perl: "perl-5.40",
+  haskell: "ghc-9.10",
+  scala: "scala-3.6",
+  dart: "dart-3.7",
+  zig: "zig-0.14",
+};
+
+const COMPILER_PREFIXES: Record<string, string[]> = {
+  python: ["python-3.", "python"],
+  javascript: ["nodejs-", "node-", "javascript"],
+  typescript: ["typescript-"],
+  cpp: ["g++-", "cpp-", "clang++-"],
+  c: ["gcc-", "clang-"],
+  java: ["openjdk-", "java-"],
+  csharp: ["dotnet-csharp-", "csharp-", "mono-"],
+  go: ["go-"],
+  rust: ["rust-"],
+  php: ["php-"],
+  ruby: ["ruby-"],
+  kotlin: ["kotlin-"],
+  swift: ["swift-"],
+  sql: ["sqlite-", "duckdb-", "sql-"],
+  bash: ["bash-"],
+  r: ["r-"],
+  lua: ["lua-"],
+  perl: ["perl-"],
+  haskell: ["ghc-", "haskell-"],
+  scala: ["scala-"],
+  dart: ["dart-"],
+  zig: ["zig-"],
+};
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function isSandboxInfraError(stderr: string, statusId?: number): boolean {
-  if (statusId === 13) return true; // Judge0 Internal Error
-  const text = (stderr || "").trim();
-  if (!text) return false;
-  return INFRA_ERROR_PATTERNS.some((re) => re.test(text));
+function getApiKey(): string | null {
+  const key = process.env.ONLINECOMPILER_API_KEY?.trim();
+  return key && key.length > 0 ? key : null;
 }
 
-function runJavaScriptInSandbox(code: string, stdin: string): ExecResult {
-  const logs: string[] = [];
-  const errors: string[] = [];
-  const lines = stdin.replace(/\r\n/g, "\n").split("\n");
-  let lineIdx = 0;
-
-  const fsShim = {
-    readFileSync: (fd: unknown) => {
-      if (fd === 0 || fd === "/dev/stdin") return stdin;
-      throw new Error("Filesystem access is disabled in sandbox.");
-    },
-  };
-
-  const sandbox = {
-    console: {
-      log: (...args: unknown[]) =>
-        logs.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")),
-      error: (...args: unknown[]) =>
-        errors.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")),
-    },
-    INPUT: stdin,
-    readline: () => (lineIdx < lines.length ? lines[lineIdx++] : ""),
-    print: (...args: unknown[]) => logs.push(args.map(String).join(" ")),
-    require: (mod: string) => {
-      if (mod === "fs" || mod === "node:fs") return fsShim;
-      throw new Error(`Module '${mod}' is not available in sandbox.`);
-    },
-  };
-
-  try {
-    const context = vm.createContext(sandbox);
-    const wrapped = `(function() {\n${code}\n})();`;
-    vm.runInContext(wrapped, context, { timeout: 2500 });
-    return {
-      stdout: logs.join("\n").trim(),
-      stderr: errors.join("\n").trim(),
-      engine: "node-vm",
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return {
-      stdout: logs.join("\n").trim(),
-      stderr: msg,
-      timedOut: msg.toLowerCase().includes("timed out"),
-      engine: "node-vm",
-    };
-  }
-}
-
-async function getJudge0Languages(): Promise<Judge0Lang[]> {
-  if (judge0Cache && Date.now() - judge0Cache.fetchedAt < CACHE_TTL_MS) {
-    return judge0Cache.langs;
-  }
-
-  const baseUrl = (process.env.JUDGE0_API_URL?.trim() || "https://ce.judge0.com").replace(
-    /\/+$/,
-    ""
-  );
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const res = await fetch(`${baseUrl}/languages`, { signal: controller.signal });
-    if (!res.ok) return judge0Cache?.langs ?? [];
-    const data = (await res.json()) as Judge0Lang[];
-    if (Array.isArray(data) && data.length > 0) {
-      judge0Cache = { fetchedAt: Date.now(), langs: data };
-      return data;
-    }
-  } catch {
-    // Ignore transient catalog fetch failures
-  } finally {
-    clearTimeout(timer);
-  }
-  return judge0Cache?.langs ?? [];
-}
-
-async function resolveJudge0LanguageId(rawLanguage: string): Promise<number | null> {
-  const langs = await getJudge0Languages();
-  if (langs.length === 0) return null;
-
-  const spec = getLanguageSpec(rawLanguage);
-  const patterns = spec ? spec.judge0Patterns : [rawLanguage.trim().toLowerCase()];
-
-  for (const pat of patterns) {
-    const p = pat.toLowerCase();
-    const matches = langs.filter((l) => l.name.toLowerCase().startsWith(p));
-    if (matches.length > 0) {
-      matches.sort((a, b) => b.id - a.id);
-      return matches[0].id;
-    }
-  }
-
-  for (const pat of patterns) {
-    const p = pat.toLowerCase();
-    const matches = langs.filter((l) => l.name.toLowerCase().includes(p));
-    if (matches.length > 0) {
-      matches.sort((a, b) => b.id - a.id);
-      return matches[0].id;
-    }
-  }
-
-  return null;
-}
-
-function decodeBase64(val?: string | null): string {
-  if (!val) return "";
-  try {
-    return Buffer.from(val, "base64").toString("utf8");
-  } catch {
-    return val;
-  }
-}
-
-async function runViaJudge0(
-  rawLanguage: string,
-  code: string,
-  stdin: string
-): Promise<ExecResult | null> {
-  const languageId = await resolveJudge0LanguageId(rawLanguage);
-  if (!languageId) return null;
-
-  const baseUrl = (process.env.JUDGE0_API_URL?.trim() || "https://ce.judge0.com").replace(
-    /\/+$/,
-    ""
-  );
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (process.env.JUDGE0_API_KEY?.trim()) {
-    headers["X-Auth-Token"] = process.env.JUDGE0_API_KEY.trim();
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
-  try {
-    const res = await fetch(`${baseUrl}/submissions?base64_encoded=true&wait=true`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        language_id: languageId,
-        source_code: Buffer.from(code, "utf8").toString("base64"),
-        stdin: Buffer.from(stdin, "utf8").toString("base64"),
-      }),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      return null;
-    }
-
-    const data = (await res.json()) as {
-      stdout?: string | null;
-      stderr?: string | null;
-      compile_output?: string | null;
-      message?: string | null;
-      status?: { id?: number; description?: string };
-    };
-
-    const stdout = decodeBase64(data.stdout).trim();
-    const compileErr = decodeBase64(data.compile_output).trim();
-    const runErr = decodeBase64(data.stderr).trim();
-    const msg = decodeBase64(data.message).trim();
-    const statusId = data.status?.id;
-    const statusDesc = data.status?.description || "";
-    const timedOut = statusId === 5 || statusDesc.toLowerCase().includes("time limit");
-
-    const errParts = [compileErr, runErr, msg];
-    if (timedOut && errParts.every((p) => !p)) {
-      errParts.push("Time Limit Exceeded");
-    }
-    const combinedErr = errParts.filter(Boolean).join("\n").trim();
-
-    if (isSandboxInfraError(combinedErr, statusId)) {
-      return null; // Signal transient container/sandbox failure so caller fails over
-    }
-
-    return {
-      stdout,
-      stderr: combinedErr,
-      timedOut,
-      engine: `judge0 (#${languageId})`,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function getWandboxCompilers(): Promise<WandboxCompiler[]> {
-  if (wandboxCache && Date.now() - wandboxCache.fetchedAt < CACHE_TTL_MS) {
-    return wandboxCache.compilers;
+async function getCompilers(): Promise<CompilerCatalogItem[]> {
+  if (compilerCache && Date.now() - compilerCache.fetchedAt < CACHE_TTL_MS) {
+    return compilerCache.items;
   }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const res = await fetch("https://wandbox.org/api/list.json", { signal: controller.signal });
-    if (!res.ok) return wandboxCache?.compilers ?? [];
-    const data = (await res.json()) as WandboxCompiler[];
-    if (Array.isArray(data) && data.length > 0) {
-      wandboxCache = { fetchedAt: Date.now(), compilers: data };
-      return data;
+    const res = await fetch(`${API_BASE}/api/compilers/`, { signal: controller.signal });
+    if (!res.ok) return compilerCache?.items ?? [];
+    const raw = (await res.json()) as unknown;
+    const list = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === "object" && Array.isArray((raw as { compilers?: unknown }).compilers)
+      ? ((raw as { compilers: unknown[] }).compilers)
+      : [];
+
+    const items: CompilerCatalogItem[] = [];
+    for (const entry of list) {
+      if (typeof entry === "string") {
+        items.push({ id: entry });
+      } else if (entry && typeof entry === "object") {
+        const obj = entry as Record<string, unknown>;
+        const id = String(obj.id ?? obj.compiler ?? obj.slug ?? "").trim();
+        if (id) {
+          items.push({
+            id,
+            name: typeof obj.name === "string" ? obj.name : undefined,
+            language: typeof obj.language === "string" ? obj.language : undefined,
+          });
+        }
+      }
+    }
+
+    if (items.length > 0) {
+      compilerCache = { fetchedAt: Date.now(), items };
+      return items;
     }
   } catch {
-    // Ignore transient catalog fetch failures
+    // Ignore transient catalog fetch errors
   } finally {
     clearTimeout(timer);
   }
-  return wandboxCache?.compilers ?? [];
+  return compilerCache?.items ?? [];
 }
 
-async function resolveWandboxCompiler(rawLanguage: string): Promise<string | null> {
-  const compilers = await getWandboxCompilers();
-  if (compilers.length === 0) return null;
+async function resolveCompilerId(rawLanguage: string): Promise<string> {
+  const norm = normalizeLanguageId(rawLanguage);
+  const catalog = await getCompilers();
 
-  const spec = getLanguageSpec(rawLanguage);
-  const targetLang = (spec?.wandboxLang || rawLanguage).trim().toLowerCase();
-
-  const matches = compilers.filter((c) => c.language.toLowerCase() === targetLang);
-  if (matches.length === 0) return null;
-
-  const stable = matches.filter((c) => !c.name.toLowerCase().includes("head"));
-  const pool = stable.length > 0 ? stable : matches;
-
-  if (targetLang === "python") {
-    const py3 = pool.find((c) => c.name.startsWith("cpython-3."));
-    if (py3) return py3.name;
-  }
-  if (targetLang === "c++" || targetLang === "c") {
-    const gcc = pool.find((c) => c.name.startsWith("gcc-"));
-    if (gcc) return gcc.name;
-  }
-
-  return pool[0].name;
-}
-
-async function runViaWandbox(
-  rawLanguage: string,
-  code: string,
-  stdin: string
-): Promise<ExecResult | null> {
-  const compiler = await resolveWandboxCompiler(rawLanguage);
-  if (!compiler) return null;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const res = await fetch("https://wandbox.org/api/compile.json", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        compiler,
-        code,
-        stdin,
-      }),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) return null;
-
-    const data = (await res.json()) as {
-      program_output?: string;
-      program_error?: string;
-      compiler_error?: string;
-      signal?: string;
-    };
-
-    const stderr = [data.compiler_error, data.program_error].filter(Boolean).join("\n").trim();
-
-    if (isSandboxInfraError(stderr)) {
-      return null; // Signal transient container/sandbox failure so caller fails over
+  if (catalog.length > 0) {
+    const prefixes = COMPILER_PREFIXES[norm] ?? [`${norm}-`, norm];
+    for (const pref of prefixes) {
+      const p = pref.toLowerCase();
+      const match = catalog.find((c) => c.id.toLowerCase().startsWith(p));
+      if (match) return match.id;
     }
+    const byLang = catalog.find(
+      (c) =>
+        c.language?.toLowerCase() === norm ||
+        c.name?.toLowerCase().startsWith(norm) ||
+        c.id.toLowerCase().includes(norm)
+    );
+    if (byLang) return byLang.id;
+  }
 
+  return STATIC_COMPILER_FALLBACKS[norm] ?? norm;
+}
+
+async function postOnlineCompiler(
+  path: string,
+  payload: Record<string, unknown>,
+  timeoutMs: number
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null }> {
+  const apiKey = getApiKey();
+  if (!apiKey) {
     return {
-      stdout: (data.program_output || "").trim(),
-      stderr,
-      engine: `wandbox (${compiler})`,
+      ok: false,
+      status: 503,
+      data: { error: "ONLINECOMPILER_API_KEY is not configured on the server." },
     };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
   }
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${API_BASE}${path}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: apiKey,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+
+      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (res.ok) {
+        return { ok: true, status: res.status, data };
+      }
+      // Retry once on transient 429 (concurrency slot busy) or 5xx
+      if ((res.status === 429 || res.status >= 500) && attempt === 0) {
+        await sleep(900);
+        continue;
+      }
+      return { ok: false, status: res.status, data };
+    } catch {
+      if (attempt === 0) {
+        await sleep(600);
+        continue;
+      }
+      return { ok: false, status: 503, data: null };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { ok: false, status: 503, data: null };
 }
 
 /**
- * Executes code in any of 40+ languages with automatic failover & retry
- * whenever a public sandbox hits transient container/fork limits (e.g. `crun: clone`).
+ * Executes a single run via OnlineCompiler.io /api/run-code-sync/
+ * with explicit CPU time and memory limits.
  */
 export async function executeCode(
   language: string,
   code: string,
-  stdin: string
+  stdin: string,
+  opts?: { timeLimitSec?: number; memoryLimitMb?: number }
 ): Promise<ExecResult> {
-  const normLang = normalizeLanguageId(language);
+  const compiler = await resolveCompilerId(language);
+  const res = await postOnlineCompiler(
+    "/api/run-code-sync/",
+    {
+      compiler,
+      code,
+      input: stdin,
+      time_limit: opts?.timeLimitSec ?? DEFAULT_TIME_LIMIT_SEC,
+      memory_limit: opts?.memoryLimitMb ?? DEFAULT_MEMORY_LIMIT_MB,
+    },
+    20_000
+  );
 
-  if (normLang === "javascript") {
-    const localRes = runJavaScriptInSandbox(code, stdin);
-    if (!localRes.stderr.includes("not available in sandbox")) {
-      return localRes;
+  if (!res.ok || !res.data) {
+    const msg =
+      res.status === 429
+        ? "Execution sandbox is busy right now (concurrency limit). Please retry in a moment."
+        : String(res.data?.error || res.data?.detail || "Execution sandbox unavailable.");
+    return {
+      stdout: "",
+      stderr: msg,
+      infraError: true,
+      engine: `onlinecompiler (${compiler})`,
+    };
+  }
+
+  const stdout = String(res.data.output ?? res.data.stdout ?? "").trim();
+  const stderr = String(res.data.error ?? res.data.stderr ?? "").trim();
+  const statusStr = String(res.data.status ?? "").toLowerCase();
+  const timedOut =
+    statusStr.includes("time") ||
+    stderr.toLowerCase().includes("time limit") ||
+    res.data.signal === 9;
+
+  return {
+    stdout,
+    stderr: timedOut && !stderr ? "Time Limit Exceeded" : stderr,
+    timedOut,
+    engine: `onlinecompiler (${compiler})`,
+  };
+}
+
+/**
+ * Judges code against multiple visible + hidden test cases via OnlineCompiler.io /api/run-tests/.
+ * Compiles once per batch and enforces hidden-test isolation (no output/stderr returned for hidden cases).
+ */
+export async function executeTestSuite(
+  language: string,
+  code: string,
+  tests: SuiteTestInput[],
+  opts?: { timeLimitSec?: number; memoryLimitMb?: number }
+): Promise<SuiteExecResult> {
+  const compiler = await resolveCompilerId(language);
+  const allOutcomes: SuiteTestOutcome[] = [];
+  let sharedCompileError = "";
+
+  for (let start = 0; start < tests.length; start += MAX_TESTS_PER_REQUEST) {
+    const chunk = tests.slice(start, start + MAX_TESTS_PER_REQUEST);
+    const res = await postOnlineCompiler(
+      "/api/run-tests/",
+      {
+        compiler,
+        code,
+        time_limit: opts?.timeLimitSec ?? DEFAULT_TIME_LIMIT_SEC,
+        memory_limit: opts?.memoryLimitMb ?? DEFAULT_MEMORY_LIMIT_MB,
+        tests: chunk.map((tc) => ({
+          input: tc.input,
+          expected_output: tc.expectedOutput,
+          hidden: Boolean(tc.isHidden),
+        })),
+      },
+      35_000
+    );
+
+    if (!res.ok || !res.data) {
+      return {
+        infraError: true,
+        infraMessage:
+          res.status === 429
+            ? "Execution sandbox is busy right now. Your submission was not marked wrong — please click Submit again."
+            : "Execution sandbox was temporarily unavailable. Please click Submit again.",
+        compileError: "",
+        results: [],
+        engine: `onlinecompiler (${compiler})`,
+      };
+    }
+
+    const compileErr = String(res.data.compile_error ?? "").trim();
+    if (compileErr && !sharedCompileError) {
+      sharedCompileError = compileErr;
+    }
+
+    const rawResults = Array.isArray(res.data.results)
+      ? (res.data.results as Array<Record<string, unknown>>)
+      : Array.isArray(res.data.tests)
+      ? (res.data.tests as Array<Record<string, unknown>>)
+      : [];
+
+    for (let i = 0; i < chunk.length; i += 1) {
+      const tc = chunk[i];
+      const item = rawResults[i] ?? {};
+      const verdictRaw = String(item.verdict ?? item.status ?? "").trim();
+      const verdictLower = verdictRaw.toLowerCase();
+      const passed =
+        item.passed === true ||
+        verdictLower === "passed" ||
+        verdictLower === "accepted" ||
+        verdictLower === "ok";
+
+      const isHidden = Boolean(tc.isHidden);
+      allOutcomes.push({
+        passed,
+        isHidden,
+        verdict: verdictRaw || (passed ? "Passed" : "Failed"),
+        // Never expose stdout or stderr for hidden test cases
+        stdout: isHidden ? "" : String(item.output ?? item.stdout ?? "").trim(),
+        stderr: isHidden ? "" : String(item.error ?? item.stderr ?? "").trim(),
+      });
     }
   }
 
-  // Round 1: Judge0 CE -> Wandbox
-  const r1Judge0 = await runViaJudge0(normLang, code, stdin);
-  if (r1Judge0) return r1Judge0;
-
-  const r1Wandbox = await runViaWandbox(normLang, code, stdin);
-  if (r1Wandbox) return r1Wandbox;
-
-  // Round 2 (after brief backoff): Retry both engines for transient container load spikes
-  await sleep(650);
-  const r2Wandbox = await runViaWandbox(normLang, code, stdin);
-  if (r2Wandbox) return r2Wandbox;
-
-  await sleep(500);
-  const r2Judge0 = await runViaJudge0(normLang, code, stdin);
-  if (r2Judge0) return r2Judge0;
-
   return {
-    stdout: "",
-    stderr: `Execution sandbox for '${language}' is temporarily overloaded. Please retry in a moment.`,
-    infraError: true,
+    compileError: sharedCompileError,
+    results: allOutcomes,
+    engine: `onlinecompiler (${compiler})`,
   };
 }
