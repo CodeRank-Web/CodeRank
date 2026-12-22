@@ -26,19 +26,16 @@ export function isBootstrapAdminEmail(email: string | undefined | null): boolean
   return list.includes(email.trim().toLowerCase());
 }
 
-async function attachProgram(
-  admin: ReturnType<typeof createAdminClient>,
-  profile: Profile
-): Promise<Profile> {
-  if (!profile.program_id) return { ...profile, programs: null };
-  const { data: prog } = await admin
-    .from("programs")
-    .select("id, name, slug")
-    .eq("id", profile.program_id)
-    .maybeSingle();
+const PROFILE_WITH_PROGRAM_SELECT = "*, programs:program_id(id, name, slug)";
+
+function normalizeJoinedProfile(raw: Record<string, unknown>): Profile {
+  const joined = raw.programs;
+  const programObj = Array.isArray(joined)
+    ? ((joined[0] as Pick<Program, "id" | "name" | "slug"> | undefined) ?? null)
+    : ((joined as Pick<Program, "id" | "name" | "slug"> | null) ?? null);
   return {
-    ...profile,
-    programs: (prog as Pick<Program, "id" | "name" | "slug"> | null) ?? null,
+    ...(raw as unknown as Profile),
+    programs: programObj,
   };
 }
 
@@ -58,18 +55,19 @@ export async function getProfileForUser(
     const admin = createAdminClient();
     const { data: profile, error: selectErr } = await admin
       .from("profiles")
-      .select("*")
+      .select(PROFILE_WITH_PROGRAM_SELECT)
       .eq("id", user.id)
       .maybeSingle();
 
     if (selectErr) {
       console.error("[auth] admin profiles select error:", selectErr.message);
     } else if (profile) {
+      const normalized = normalizeJoinedProfile(profile as Record<string, unknown>);
       if (
-        isBootstrapAdminEmail(profile.email) &&
-        (!isAdminRole(profile.role) || profile.status !== "approved")
+        isBootstrapAdminEmail(normalized.email) &&
+        (!isAdminRole(normalized.role) || normalized.status !== "approved")
       ) {
-        const nextRole = isAdminRole(profile.role) ? profile.role : "superadmin";
+        const nextRole = isAdminRole(normalized.role) ? normalized.role : "superadmin";
         const { data: updated, error: updErr } = await admin
           .from("profiles")
           .update({
@@ -79,12 +77,14 @@ export async function getProfileForUser(
             rank_title: nextRole === "superadmin" ? "Superadmin" : "Administrator",
           })
           .eq("id", user.id)
-          .select("*")
+          .select(PROFILE_WITH_PROGRAM_SELECT)
           .single();
         if (updErr) console.error("[auth] admin promote error:", updErr.message);
-        return attachProgram(admin, ((updated as Profile) || (profile as Profile)));
+        return updated
+          ? normalizeJoinedProfile(updated as Record<string, unknown>)
+          : normalized;
       }
-      return attachProgram(admin, profile as Profile);
+      return normalized;
     } else {
       const { data: created, error: upsertErr } = await admin
         .from("profiles")
@@ -98,10 +98,10 @@ export async function getProfileForUser(
           program_id: null,
           rank_title: bootstrapAdmin ? "Superadmin" : "Beginner",
         })
-        .select("*")
+        .select(PROFILE_WITH_PROGRAM_SELECT)
         .single();
       if (upsertErr) console.error("[auth] admin profiles upsert error:", upsertErr.message);
-      if (created) return attachProgram(admin, created as Profile);
+      if (created) return normalizeJoinedProfile(created as Record<string, unknown>);
     }
   } catch (err) {
     console.error("[auth] createAdminClient failed:", err);

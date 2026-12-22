@@ -310,6 +310,7 @@ export default function CandidateQuestionBankPanel() {
             stderr: data.stderr || "",
           });
         } else {
+          const newlyEarned = Number(data.newlyEarnedPoints ?? 0) || 0;
           if (data.correct) {
             clearLocalDraft(selectedQuestion.id, language);
           }
@@ -321,9 +322,27 @@ export default function CandidateQuestionBankPanel() {
             totalTests: Number(data.totalTests ?? 0),
             stdout: data.stdout || "",
             stderr: data.stderr || "",
-            newlyEarnedPoints: Number(data.newlyEarnedPoints ?? 0) || 0,
+            newlyEarnedPoints: newlyEarned,
           });
-          await loadQuestions();
+          // Patch submitted question locally instead of refetching the entire question bank
+          setQuestions((prev) =>
+            prev.map((q) =>
+              q.id === selectedQuestion.id
+                ? {
+                    ...q,
+                    solved: q.solved || Boolean(data.correct),
+                    awardedPoints: data.correct
+                      ? Math.max(q.awardedPoints, q.points)
+                      : q.awardedPoints,
+                    savedCode: code,
+                    savedLanguage: language,
+                  }
+                : q
+            )
+          );
+          if (newlyEarned > 0) {
+            setTotalQuestionPoints((prev) => prev + newlyEarned);
+          }
           if (showHistory) {
             await loadHistory(selectedQuestion.id);
           }

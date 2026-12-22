@@ -349,6 +349,10 @@ export default function AdminConsole({
   }, [refreshCandidates, notify]);
 
   const skipInitialFetchRef = useRef(Boolean(initialData));
+  const questionsLoadedForRef = useRef<string | null>(
+    initialData?.deferredHydration ? null : activeProgramId
+  );
+  const settingsLoadedRef = useRef<boolean>(Boolean(initialData?.settings));
 
   useEffect(() => {
     if (skipInitialFetchRef.current) {
@@ -356,21 +360,18 @@ export default function AdminConsole({
       if (initialData?.deferredHydration) {
         let cancelled = false;
         const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
+        // Only hydrate candidates + leaderboard on mount; questions & settings load lazily on tab open
         void Promise.all([
           fetch(`/api/admin/candidates${qs}`, { cache: "no-store" }),
-          fetch(`/api/admin/questions${qs}`, { cache: "no-store" }),
           fetch(`/api/leaderboard${qs}`, { cache: "no-store" }),
-          fetch("/api/admin/settings", { cache: "no-store" }),
         ])
-          .then(async ([candR, qR, lbR, setR]) => {
+          .then(async ([candR, lbR]) => {
             if (cancelled) return;
             if (candR.ok) setCandidates((await candR.json()).candidates ?? []);
-            if (qR.ok) setQuestions((await qR.json()).questions ?? []);
             if (lbR.ok) setLeaderboard((await lbR.json()).leaderboard ?? []);
-            if (setR.ok) setSettings((await setR.json()).settings ?? null);
           })
           .catch(() => {
-            // Silent background hydration; individual tabs can still refresh
+            // Silent background hydration
           });
         return () => {
           cancelled = true;
@@ -378,8 +379,58 @@ export default function AdminConsole({
       }
       return;
     }
+    questionsLoadedForRef.current = activeProgramId;
+    settingsLoadedRef.current = true;
     refreshAll();
   }, [refreshAll, activeProgramId, initialData?.deferredHydration]);
+
+  // Lazy-load Question Bank and Settings only when their tabs are opened
+  useEffect(() => {
+    if (tab === "questions" && questionsLoadedForRef.current !== activeProgramId) {
+      questionsLoadedForRef.current = activeProgramId;
+      const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
+      void fetch(`/api/admin/questions${qs}`, { cache: "no-store" })
+        .then(async (res) => {
+          if (res.ok) setQuestions((await res.json()).questions ?? []);
+        })
+        .catch(() => {});
+    } else if (tab === "settings" && !settingsLoadedRef.current) {
+      settingsLoadedRef.current = true;
+      void fetch("/api/admin/settings", { cache: "no-store" })
+        .then(async (res) => {
+          if (res.ok) setSettings((await res.json()).settings ?? null);
+        })
+        .catch(() => {});
+    }
+  }, [tab, activeProgramId]);
+
+  const applyCandidateUpdateLocally = useCallback((updated: Profile, prevStatus?: string) => {
+    setCandidates((prev) => {
+      const idx = prev.findIndex((c) => c.id === updated.id);
+      if (idx === -1) return [updated, ...prev];
+      const next = [...prev];
+      next[idx] = { ...next[idx], ...updated };
+      return next;
+    });
+    setOverview((prev) => {
+      if (!prev) return prev;
+      const existing = prev.recentCandidates.find((c) => c.id === updated.id);
+      const beforeStatus = prevStatus ?? existing?.status;
+      const wasPending = beforeStatus === "pending";
+      const isPending = updated.status === "pending";
+      const pendingDelta = (isPending ? 1 : 0) - (wasPending ? 1 : 0);
+      return {
+        ...prev,
+        stats: {
+          ...prev.stats,
+          pendingApprovals: Math.max(0, prev.stats.pendingApprovals + pendingDelta),
+        },
+        recentCandidates: prev.recentCandidates.map((c) =>
+          c.id === updated.id ? { ...c, ...updated } : c
+        ),
+      };
+    });
+  }, []);
 
   async function updateCandidate(
     id: string,
@@ -412,8 +463,12 @@ export default function AdminConsole({
       });
       const data = await res.json();
       if (!res.ok) return notify(data.error || "Update failed", true);
+      if (data.candidate) {
+        applyCandidateUpdateLocally(data.candidate as Profile, target?.status);
+      } else {
+        void refreshCandidates();
+      }
       notify("Member updated.");
-      await refreshCandidates();
     } catch {
       notify("Network error while updating member.", true);
     } finally {
@@ -442,12 +497,16 @@ export default function AdminConsole({
       const data = await res.json();
       if (!res.ok) return notify(data.error || "Update failed", true);
       setProgramActionModal(null);
+      if (data.candidate) {
+        applyCandidateUpdateLocally(data.candidate as Profile, candidate.status);
+      } else {
+        void refreshCandidates();
+      }
       notify(
         mode === "approve"
           ? `${candidate.full_name} approved and assigned to program.`
           : `${candidate.full_name} set to candidate and assigned to program.`
       );
-      await refreshCandidates();
     } catch {
       notify("Network error while updating member.", true);
     } finally {
