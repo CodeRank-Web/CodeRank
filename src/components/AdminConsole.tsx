@@ -775,6 +775,20 @@ export default function AdminConsole({
     }
     if (tabId === "worldview") {
       void fetchAndCacheJson("/api/worldview", { freshMs: 20_000 }).catch(() => {});
+      return;
+    }
+    if (tabId === "zip_submissions") {
+      const pid = activeProgramId;
+      const url = pid
+        ? `/api/admin/submissions-overview?programId=${encodeURIComponent(pid)}`
+        : "/api/admin/submissions-overview";
+      void fetchAndCacheJson(url, { freshMs: 12_000 }).catch(() => {});
+      return;
+    }
+    if (tabId === "chat") {
+      const pid = (activeProgramId) || programs[0]?.id || "";
+      const url = pid ? `/api/chat?programId=${encodeURIComponent(pid)}` : "/api/chat";
+      void fetchAndCacheJson(url, { freshMs: 8_000 }).catch(() => {});
     }
   }, [activeProgramId]);
 

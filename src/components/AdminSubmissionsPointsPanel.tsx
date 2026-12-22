@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { fetchAndCacheJson, getCachedJson } from "@/lib/clientCache";
 import { downloadCsv } from "@/lib/csvExport";
 
 interface ProgramOption {
@@ -81,41 +82,80 @@ export default function AdminSubmissionsPointsPanel({
   }, [defaultProgramId]);
 
   const silentNextRef = useRef(false);
-  const loadOverview = useCallback(async () => {
-    const isSilent = silentNextRef.current;
+  const loadOverview = useCallback(
+    async (arg?: unknown) => {
+      const isClickEvent = Boolean(arg && typeof arg === "object" && "nativeEvent" in arg);
+      const opts =
+        !isClickEvent && arg && typeof arg === "object"
+          ? (arg as { force?: boolean; silent?: boolean })
+          : undefined;
+      const isForce = isClickEvent || Boolean(opts?.force);
+      const isSilent = isForce ? false : Boolean(opts?.silent) || silentNextRef.current;
+      silentNextRef.current = false;
 
-    silentNextRef.current = false;
-
-    if (!isSilent) setLoading(true);
-    setErrorMsg(null);
-    try {
       const qs = selectedProgramId
         ? `?programId=${encodeURIComponent(selectedProgramId)}`
         : "";
-      const res = await fetch(`/api/admin/submissions-overview${qs}`, {
-        cache: "no-store",
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Failed to load submissions and points overview.");
-        return;
+      const endpoint = `/api/admin/submissions-overview${qs}`;
+
+      type OverviewPayload = {
+        programs?: ProgramOption[];
+        candidates?: CandidateSummary[];
+        submissions?: typeof submissions;
+        summary?: {
+          totalCandidates: number;
+          totalZipSubmissions: number;
+          totalPointsAwarded: number;
+        };
+      };
+
+      const cached = getCachedJson<OverviewPayload>(endpoint, 120_000);
+      if (cached && !isSilent && !isForce) {
+        setPrograms(cached.programs || []);
+        setCandidates(cached.candidates || []);
+        setSubmissions(cached.submissions || []);
+        setSummary(
+          cached.summary || {
+            totalCandidates: 0,
+            totalZipSubmissions: 0,
+            totalPointsAwarded: 0,
+          }
+        );
+        setLoading(false);
+      } else if (!isSilent) {
+        setLoading(true);
       }
-      setPrograms(data.programs || []);
-      setCandidates(data.candidates || []);
-      setSubmissions(data.submissions || []);
-      setSummary(
-        data.summary || {
-          totalCandidates: 0,
-          totalZipSubmissions: 0,
-          totalPointsAwarded: 0,
+
+      setErrorMsg(null);
+      try {
+        const data = await fetchAndCacheJson<OverviewPayload>(endpoint, {
+          force: isForce || isSilent,
+          freshMs: 12_000,
+        });
+        setPrograms(data.programs || []);
+        setCandidates(data.candidates || []);
+        setSubmissions(data.submissions || []);
+        setSummary(
+          data.summary || {
+            totalCandidates: 0,
+            totalZipSubmissions: 0,
+            totalPointsAwarded: 0,
+          }
+        );
+      } catch (err) {
+        if (!cached || isForce) {
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : "Network error while loading submissions and points."
+          );
         }
-      );
-    } catch {
-      setErrorMsg("Network error while loading submissions and points.");
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedProgramId]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [selectedProgramId]
+  );
 
   useEffect(() => {
     loadOverview();

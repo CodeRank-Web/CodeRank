@@ -152,6 +152,10 @@ export default function CandidatePortal({
     void fetchAndCacheJson(url, { freshMs: 15_000 }).catch(() => {});
   }, []);
 
+  const prefetchChat = useCallback(() => {
+    void fetchAndCacheJson("/api/chat", { freshMs: 8_000 }).catch(() => {});
+  }, []);
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -189,6 +193,8 @@ export default function CandidatePortal({
           <button
             type="button"
             className={tab === "chat" ? "active" : ""}
+            onMouseEnter={prefetchChat}
+            onFocus={prefetchChat}
             onClick={() => openTab("chat")}
           >
             <span className="ico">💬</span> Program chat

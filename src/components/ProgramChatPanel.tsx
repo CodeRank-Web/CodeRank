@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { fetchAndCacheJson, getCachedJson } from "@/lib/clientCache";
 import type { Program } from "@/lib/types";
 
 interface ChatMessage {
@@ -245,37 +246,79 @@ export default function ProgramChatPanel({
     async (opts?: { silent?: boolean; incremental?: boolean }) => {
       const silent = Boolean(opts?.silent);
       const wantIncremental = Boolean(opts?.incremental);
-      if (!silent) {
-        setLoading(true);
-        setErrorMsg(null);
+
+      // Avoid wasted initial fetch when admin hasn't auto-selected programs[0] yet
+      if (isAdmin && !selectedProgramId && programs.length > 0) {
+        return;
+      }
+
+      const params = new URLSearchParams();
+      if (isAdmin && selectedProgramId) {
+        params.set("programId", selectedProgramId);
+      }
+
+      // Pull only newer messages for the active room on rapid fallback syncs (full sync every 20s)
+      const latestPersisted = [...messagesRef.current]
+        .reverse()
+        .find((m) => !m.optimistic && m.program_id === selectedProgramId);
+      const canIncremental =
+        wantIncremental &&
+        Boolean(selectedProgramId) &&
+        Boolean(latestPersisted?.created_at) &&
+        Date.now() - lastFullSyncRef.current < 20_000;
+
+      if (canIncremental && latestPersisted) {
+        params.set("after", latestPersisted.created_at);
+      }
+
+      const qs = params.toString();
+      const chatUrl = `/api/chat${qs ? `?${qs}` : ""}`;
+
+      type ChatPayload = {
+        incremental?: boolean;
+        programId?: string;
+        programName?: string;
+        currentUserId?: string;
+        currentUserRole?: string;
+        messages?: ChatMessage[];
+        error?: string;
+      };
+
+      let hadCached = false;
+      if (!canIncremental && !silent) {
+        const cached = getCachedJson<ChatPayload>(chatUrl, 120_000);
+        if (cached && !cached.incremental) {
+          hadCached = true;
+          lastFullSyncRef.current = Date.now();
+          if (cached.programId) {
+            lastLoadedProgramRef.current = cached.programId;
+          }
+          setRoomProgramName(cached.programName || defaultProgramName || "Program Chat");
+          setCurrentUserId(cached.currentUserId || "");
+          if (cached.currentUserRole) setCurrentUserRole(cached.currentUserRole);
+          setMessages(cached.messages || []);
+          setLoading(false);
+          setErrorMsg(null);
+        } else {
+          setLoading(true);
+          setErrorMsg(null);
+        }
       }
 
       try {
-        const params = new URLSearchParams();
-        if (isAdmin && selectedProgramId) {
-          params.set("programId", selectedProgramId);
-        }
-
-        // Pull only newer messages for the active room on rapid fallback syncs (full sync every 20s)
-        const latestPersisted = [...messagesRef.current]
-          .reverse()
-          .find((m) => !m.optimistic && m.program_id === selectedProgramId);
-        const canIncremental =
-          wantIncremental &&
-          Boolean(selectedProgramId) &&
-          Boolean(latestPersisted?.created_at) &&
-          Date.now() - lastFullSyncRef.current < 20_000;
-
-        if (canIncremental && latestPersisted) {
-          params.set("after", latestPersisted.created_at);
-        }
-
-        const qs = params.toString();
-        const res = await fetch(`/api/chat${qs ? `?${qs}` : ""}`, { cache: "no-store" });
-        const data = await res.json();
-        if (!res.ok) {
-          if (!silent) setErrorMsg(data.error || "Failed to load chat room.");
-          return;
+        let data: ChatPayload;
+        if (canIncremental) {
+          const res = await fetch(chatUrl, { cache: "no-store" });
+          data = (await res.json()) as ChatPayload;
+          if (!res.ok) {
+            if (!silent) setErrorMsg(data.error || "Failed to load chat room.");
+            return;
+          }
+        } else {
+          data = await fetchAndCacheJson<ChatPayload>(chatUrl, {
+            force: silent,
+            freshMs: 8_000,
+          });
         }
 
         if (data.incremental) {
@@ -333,8 +376,10 @@ export default function ProgramChatPanel({
             ? [...nextRows, ...remainingOptimistic]
             : nextRows;
         });
-      } catch {
-        if (!silent) setErrorMsg("Network error while loading chat messages.");
+      } catch (err) {
+        if (!silent && !hadCached) {
+          setErrorMsg(err instanceof Error ? err.message : "Network error while loading chat messages.");
+        }
       } finally {
         if (!silent) setLoading(false);
       }
