@@ -70,11 +70,68 @@ export async function computeUnifiedLeaderboard(
   return promise;
 }
 
+interface RpcLeaderboardRow {
+  candidate_id: string;
+  full_name: string | null;
+  email: string | null;
+  program_id: string | null;
+  program_name: string | null;
+  task_points: number | string | null;
+  question_points: number | string | null;
+  solved_questions: number | string | null;
+  completed_count: number | string | null;
+  assigned_count: number | string | null;
+  total_penalty: number | string | null;
+  total_points: number | string | null;
+}
+
 async function _computeUnifiedLeaderboardUncached(
   programId?: string | null
 ): Promise<LeaderboardResult> {
   const admin = createAdminClient();
   const targetProgramId = programId?.trim() || "";
+
+  // Fast path: single-query Postgres RPC aggregation
+  const { data: rpcRows, error: rpcErr } = await admin.rpc("get_unified_leaderboard", {
+    p_program_id: targetProgramId || null,
+  });
+
+  if (!rpcErr && Array.isArray(rpcRows)) {
+    const ranked: CandidatePointSummary[] = (rpcRows as RpcLeaderboardRow[]).map((row, idx) => {
+      const taskPoints = Number(row.task_points ?? 0);
+      const questionPoints = Number(row.question_points ?? 0);
+      const solvedQuestions = Number(row.solved_questions ?? 0);
+      const completedCount = Number(row.completed_count ?? 0);
+      const assignedCount = Number(row.assigned_count ?? 0);
+      const totalPenalty = Number(row.total_penalty ?? 0);
+      const totalPoints = Number(row.total_points ?? taskPoints + questionPoints);
+      const rankTitle = deriveRankTitle(totalPoints, completedCount + solvedQuestions);
+      return {
+        rank: idx + 1,
+        candidateId: row.candidate_id,
+        fullName: row.full_name || row.email || "Candidate",
+        email: row.email || "",
+        programId: row.program_id ?? null,
+        programName: row.program_name || (row.program_id ? "—" : "Unassigned"),
+        rankTitle,
+        taskPoints,
+        questionPoints,
+        solvedQuestions,
+        completedCount,
+        assignedCount,
+        totalPenalty,
+        totalPoints,
+      };
+    });
+
+    const pointsByUserId = new Map<string, CandidatePointSummary>();
+    for (const item of ranked) {
+      pointsByUserId.set(item.candidateId, item);
+    }
+    return { ranked, pointsByUserId };
+  }
+
+  // Fallback path if RPC is not yet deployed
 
   let profilesQuery = admin
     .from("profiles")

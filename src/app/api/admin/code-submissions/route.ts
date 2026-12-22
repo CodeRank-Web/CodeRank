@@ -11,14 +11,14 @@ interface LogRow {
   candidate_id: string;
   program_id: string | null;
   language: string;
-  code: string;
-  stdout: string;
-  stderr: string;
+  code?: string | null;
+  stdout?: string | null;
+  stderr?: string | null;
   passed_tests: number;
   total_tests: number;
   is_correct: boolean;
   verdict: string;
-  ai_analysis: string;
+  ai_analysis?: string | null;
   awarded_points: number;
   created_at: string;
 }
@@ -47,18 +47,44 @@ export async function GET(request: Request) {
   if (auth.error) return auth.error;
 
   const { searchParams } = new URL(request.url);
+  const detailId = searchParams.get("id")?.trim() || "";
+  const admin = createAdminClient();
+
+  // On-demand single submission body fetch when admin clicks "View Code"
+  if (detailId) {
+    const { data: detail, error: detailErr } = await admin
+      .from("question_submission_logs")
+      .select("id, code, stdout, stderr, ai_analysis")
+      .eq("id", detailId)
+      .maybeSingle();
+
+    if (detailErr) {
+      return NextResponse.json({ error: detailErr.message }, { status: 500 });
+    }
+    if (!detail) {
+      return NextResponse.json({ error: "Submission not found." }, { status: 404 });
+    }
+    return NextResponse.json({
+      detail: {
+        id: detail.id,
+        code: detail.code || "",
+        stdout: detail.stdout || "",
+        stderr: detail.stderr || "",
+        summary: detail.ai_analysis || "",
+      },
+    });
+  }
+
   const programIdFilter = searchParams.get("programId")?.trim() || "";
   const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
   const limit = Math.min(200, Math.max(10, Number.parseInt(searchParams.get("limit") || "50", 10) || 50));
   const from = (page - 1) * limit;
   const to = from + limit; // Fetch 1 extra row to compute hasMore without slow COUNT(*)
 
-  const admin = createAdminClient();
-
   let logsQuery = admin
     .from("question_submission_logs")
     .select(
-      "id, question_id, candidate_id, program_id, language, code, stdout, stderr, passed_tests, total_tests, is_correct, verdict, ai_analysis, awarded_points, created_at"
+      "id, question_id, candidate_id, program_id, language, passed_tests, total_tests, is_correct, verdict, awarded_points, created_at"
     )
     .order("created_at", { ascending: false })
     .range(from, to);
@@ -109,14 +135,15 @@ export async function GET(request: Request) {
       programId: effProgramId,
       programName: effProgramId ? programMap.get(effProgramId) || "—" : "Global",
       language: row.language,
-      code: row.code,
-      stdout: row.stdout,
-      stderr: row.stderr,
+      code: row.code || "",
+      stdout: row.stdout || "",
+      stderr: row.stderr || "",
       passedTests: row.passed_tests,
       totalTests: row.total_tests,
       isCorrect: row.is_correct,
       verdict: row.verdict,
       summary: row.ai_analysis || "",
+      detailsLoaded: false,
       awardedPoints: row.awarded_points,
       createdAt: row.created_at,
     };

@@ -27,6 +27,7 @@ interface CodeSubmissionItem {
   isCorrect: boolean;
   verdict: string;
   summary: string;
+  detailsLoaded?: boolean;
   awardedPoints: number;
   createdAt: string;
 }
@@ -52,6 +53,7 @@ export default function AdminCodeSubmissionsPanel({
   const [verdictFilter, setVerdictFilter] = useState<"all" | "correct" | "incorrect">("all");
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(() => {
     const cached = getCachedJson<{ submissions?: CodeSubmissionItem[] }>(endpoint, 120_000);
@@ -117,6 +119,54 @@ export default function AdminCodeSubmissionsPanel({
     window.addEventListener("coderank:refresh", onRefresh);
     return () => window.removeEventListener("coderank:refresh", onRefresh);
   }, [loadSubmissions]);
+
+  const handleToggleExpand = useCallback(async (item: CodeSubmissionItem) => {
+    if (expandedId === item.id) {
+      setExpandedId(null);
+      return;
+    }
+    setExpandedId(item.id);
+
+    if (item.detailsLoaded || item.code) return;
+
+    const detailUrl = `/api/admin/code-submissions?id=${encodeURIComponent(item.id)}`;
+    const cachedDetail = getCachedJson<{
+      detail?: { code: string; stdout: string; stderr: string; summary: string };
+    }>(detailUrl, 300_000);
+
+    if (cachedDetail?.detail) {
+      const d = cachedDetail.detail;
+      setSubmissions((prev) =>
+        prev.map((row) =>
+          row.id === item.id
+            ? { ...row, code: d.code, stdout: d.stdout, stderr: d.stderr, summary: d.summary, detailsLoaded: true }
+            : row
+        )
+      );
+      return;
+    }
+
+    setLoadingDetailId(item.id);
+    try {
+      const res = await fetchAndCacheJson<{
+        detail?: { code: string; stdout: string; stderr: string; summary: string };
+      }>(detailUrl, { freshMs: 300_000 });
+      if (res.detail) {
+        const d = res.detail;
+        setSubmissions((prev) =>
+          prev.map((row) =>
+            row.id === item.id
+              ? { ...row, code: d.code, stdout: d.stdout, stderr: d.stderr, summary: d.summary, detailsLoaded: true }
+              : row
+          )
+        );
+      }
+    } catch {
+      // Keep row expanded even if detail fetch fails
+    } finally {
+      setLoadingDetailId((prev) => (prev === item.id ? null : prev));
+    }
+  }, [expandedId]);
 
   async function handleCopyCode(id: string, code: string) {
     try {
@@ -336,7 +386,7 @@ export default function AdminCodeSubmissionsPanel({
                       <button
                         type="button"
                         className="btn secondary small"
-                        onClick={() => setExpandedId(isOpen ? null : s.id)}
+                        onClick={() => void handleToggleExpand(s)}
                       >
                         {isOpen ? "Hide Code" : "View Code"}
                       </button>
@@ -353,6 +403,11 @@ export default function AdminCodeSubmissionsPanel({
                         gap: 12,
                       }}
                     >
+                      {loadingDetailId === s.id && !s.detailsLoaded && (
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          Loading submitted code &amp; output...
+                        </div>
+                      )}
                       {s.summary && (
                         <div
                           style={{
