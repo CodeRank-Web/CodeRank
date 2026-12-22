@@ -38,9 +38,9 @@ export async function PATCH(
   let nextStatus: string = target.status;
 
   if (body.role && ["admin", "candidate"].includes(body.role)) {
-    if (!isSuper) {
+    if (body.role === "candidate" && !isSuper) {
       return NextResponse.json(
-        { error: "Only superadmin can promote or demote users." },
+        { error: "Only superadmin can demote admins to candidate." },
         { status: 403 }
       );
     }
@@ -71,23 +71,11 @@ export async function PATCH(
   }
 
   if (body.status && ["pending", "approved", "rejected"].includes(body.status)) {
-    if (body.status === "approved" && !isSuper) {
-      return NextResponse.json(
-        { error: "Only superadmin can approve candidates and assign programs." },
-        { status: 403 }
-      );
-    }
     nextStatus = body.status;
     patch.status = body.status;
   }
 
   if (body.program_id !== undefined && nextRole === "candidate") {
-    if (!isSuper) {
-      return NextResponse.json(
-        { error: "Only superadmin can assign or change a candidate's program." },
-        { status: 403 }
-      );
-    }
     patch.program_id = body.program_id || null;
   }
 

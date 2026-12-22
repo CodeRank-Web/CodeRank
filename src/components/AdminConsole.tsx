@@ -362,9 +362,6 @@ export default function AdminConsole({
     // Intercept approval or admin->candidate demotion if no program was selected yet
     const target = candidates.find((c) => c.id === id) ?? overview?.recentCandidates.find((c) => c.id === id);
     if (patch.status === "approved" && !patch.program_id && target && target.role === "candidate") {
-      if (!isSuperAdmin) {
-        return notify("Only superadmin can approve candidates and assign a program.", true);
-      }
       setModalProgramId(activeProgramId || programs[0]?.id || "");
       setProgramActionModal({ candidate: target, mode: "approve" });
       return;
@@ -952,7 +949,7 @@ export default function AdminConsole({
                           <td>
                             {c.role === "admin" || c.role === "superadmin" ? (
                               <span className="pill">All programs</span>
-                            ) : isSuperAdmin ? (
+                            ) : isSuperAdmin || adminProfile.role === "admin" ? (
                               <select
                                 value={c.program_id ?? ""}
                                 onChange={(e) =>
@@ -980,7 +977,7 @@ export default function AdminConsole({
                           <td>{c.points}</td>
                           <td>
                             <div className="actions">
-                              {isSuperAdmin && c.role === "candidate" && (
+                              {c.role === "candidate" && (
                                 <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "admin" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Make admin"}</button>
                               )}
                               {isSuperAdmin && c.role === "admin" && c.id !== adminProfile.id && (
