@@ -1,6 +1,14 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, type FormEvent, type KeyboardEvent } from "react";
+import {
+  memo,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { Program } from "@/lib/types";
 
@@ -12,6 +20,7 @@ interface ChatMessage {
   sender_role: string;
   body: string;
   created_at: string;
+  optimistic?: boolean;
 }
 
 interface ProgramChatPanelProps {
@@ -20,6 +29,140 @@ interface ProgramChatPanelProps {
   defaultProgramId?: string;
   defaultProgramName?: string;
 }
+
+function formatMessageTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function mergeIncoming(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+  if (incoming.length === 0) return prev;
+  const existingIds = new Set(prev.map((m) => m.id));
+  const additions: ChatMessage[] = [];
+  for (const row of incoming) {
+    if (!existingIds.has(row.id)) {
+      additions.push(row);
+      existingIds.add(row.id);
+    }
+  }
+  if (additions.length === 0) return prev;
+  const combined = [...prev, ...additions];
+  combined.sort((a, b) => {
+    if (a.optimistic && !b.optimistic) return 1;
+    if (!a.optimistic && b.optimistic) return -1;
+    return a.created_at.localeCompare(b.created_at);
+  });
+  return combined;
+}
+
+interface ChatBubbleProps {
+  msg: ChatMessage;
+  isMine: boolean;
+  canDelete: boolean;
+  deleting: boolean;
+  onDelete: (id: string) => void;
+}
+
+const ChatBubble = memo(function ChatBubble({
+  msg,
+  isMine,
+  canDelete,
+  deleting,
+  onDelete,
+}: ChatBubbleProps) {
+  const isStaff = msg.sender_role === "superadmin" || msg.sender_role === "admin";
+  const roleLabel =
+    msg.sender_role === "superadmin"
+      ? "Superadmin"
+      : msg.sender_role === "admin"
+      ? "Admin"
+      : "Candidate";
+
+  return (
+    <div
+      style={{
+        alignSelf: isMine ? "flex-end" : "flex-start",
+        maxWidth: "78%",
+        minWidth: 180,
+        padding: "10px 13px",
+        borderRadius: 12,
+        opacity: msg.optimistic ? 0.68 : 1,
+        transition: "opacity 120ms ease",
+        background: isMine ? "rgba(59, 130, 246, 0.18)" : "#0f172a",
+        border: isMine
+          ? "1px solid rgba(59, 130, 246, 0.4)"
+          : "1px solid rgba(148, 163, 184, 0.2)",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          marginBottom: 4,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <strong style={{ fontSize: 12, color: isMine ? "#93c5fd" : "#e6edf7" }}>
+            {isMine ? "You" : msg.sender_name}
+          </strong>
+          <span
+            style={{
+              fontSize: 10,
+              padding: "1px 6px",
+              borderRadius: 999,
+              background: isStaff
+                ? "rgba(245, 158, 11, 0.18)"
+                : "rgba(148, 163, 184, 0.15)",
+              color: isStaff ? "#fcd34d" : "#94a3b8",
+            }}
+          >
+            {roleLabel}
+          </span>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <small className="muted" style={{ fontSize: 10 }}>
+            {msg.optimistic ? "Sending..." : formatMessageTime(msg.created_at)}
+          </small>
+          {canDelete && !msg.optimistic && (
+            <button
+              type="button"
+              title="Delete message"
+              disabled={deleting}
+              onClick={() => onDelete(msg.id)}
+              style={{
+                background: "none",
+                border: "none",
+                color: "#94a3b8",
+                cursor: "pointer",
+                padding: "0 2px",
+                fontSize: 11,
+                lineHeight: 1,
+              }}
+            >
+              {deleting ? "..." : "×"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div
+        style={{
+          fontSize: 13.5,
+          lineHeight: 1.48,
+          whiteSpace: "pre-wrap",
+          wordBreak: "break-word",
+          color: "var(--text)",
+        }}
+      >
+        {msg.body}
+      </div>
+    </div>
+  );
+});
 
 export default function ProgramChatPanel({
   isAdmin,
@@ -32,16 +175,30 @@ export default function ProgramChatPanel({
   );
   const [roomProgramName, setRoomProgramName] = useState(defaultProgramName);
   const [currentUserId, setCurrentUserId] = useState("");
+  const [currentUserRole, setCurrentUserRole] = useState(isAdmin ? "admin" : "candidate");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [realtimeLive, setRealtimeLive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const feedRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  const shouldScrollRef = useRef(true);
+  const scrollModeRef = useRef<"auto" | "smooth" | "none">("auto");
+  const isNearBottomRef = useRef(true);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  const currentUserIdRef = useRef<string>("");
+  const lastLoadedProgramRef = useRef<string>("");
+  const lastFullSyncRef = useRef<number>(0);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    currentUserIdRef.current = currentUserId;
+  }, [currentUserId]);
 
   useEffect(() => {
     if (defaultProgramId) {
@@ -51,32 +208,103 @@ export default function ProgramChatPanel({
     }
   }, [defaultProgramId, isAdmin, programs, selectedProgramId]);
 
+  const handleFeedScroll = useCallback(() => {
+    const el = feedRef.current;
+    if (!el) return;
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+  }, []);
+
   const fetchMessages = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      setErrorMsg(null);
+    async (opts?: { silent?: boolean; incremental?: boolean }) => {
+      const silent = Boolean(opts?.silent);
+      const wantIncremental = Boolean(opts?.incremental);
+      if (!silent) {
+        setLoading(true);
+        setErrorMsg(null);
+      }
+
       try {
-        const qs =
-          isAdmin && selectedProgramId
-            ? `?programId=${encodeURIComponent(selectedProgramId)}`
-            : "";
-        const res = await fetch(`/api/chat${qs}`, { cache: "no-store" });
+        const params = new URLSearchParams();
+        if (isAdmin && selectedProgramId) {
+          params.set("programId", selectedProgramId);
+        }
+
+        // Pull only newer messages for the active room on rapid fallback syncs (full sync every 20s)
+        const latestPersisted = [...messagesRef.current]
+          .reverse()
+          .find((m) => !m.optimistic && m.program_id === selectedProgramId);
+        const canIncremental =
+          wantIncremental &&
+          Boolean(selectedProgramId) &&
+          Boolean(latestPersisted?.created_at) &&
+          Date.now() - lastFullSyncRef.current < 20_000;
+
+        if (canIncremental && latestPersisted) {
+          params.set("after", latestPersisted.created_at);
+        }
+
+        const qs = params.toString();
+        const res = await fetch(`/api/chat${qs ? `?${qs}` : ""}`, { cache: "no-store" });
         const data = await res.json();
         if (!res.ok) {
-          setErrorMsg(data.error || "Failed to load chat room.");
+          if (!silent) setErrorMsg(data.error || "Failed to load chat room.");
           return;
         }
-        if (data.programId && data.programId !== selectedProgramId) {
-          setSelectedProgramId(data.programId);
+
+        if (data.incremental) {
+          const incoming: ChatMessage[] = data.messages || [];
+          if (incoming.length > 0) {
+            setMessages((prev) => {
+              const next = mergeIncoming(prev, incoming);
+              if (next !== prev && isNearBottomRef.current) {
+                scrollModeRef.current = "smooth";
+              }
+              return next;
+            });
+          }
+          return;
+        }
+
+        lastFullSyncRef.current = Date.now();
+        if (data.programId) {
+          lastLoadedProgramRef.current = data.programId;
+          if (data.programId !== selectedProgramId) {
+            setSelectedProgramId(data.programId);
+          }
         }
         setRoomProgramName(data.programName || defaultProgramName || "Program Chat");
         setCurrentUserId(data.currentUserId || "");
+        if (data.currentUserRole) setCurrentUserRole(data.currentUserRole);
+
+        const nextRows: ChatMessage[] = data.messages || [];
         setMessages((prev) => {
-          const next: ChatMessage[] = data.messages || [];
-          if (next.length > prev.length) {
-            shouldScrollRef.current = true;
+          const optimistics = prev.filter((m) => m.optimistic);
+          const nextIds = new Set(nextRows.map((m) => m.id));
+          const sameLength = prev.length === nextRows.length && optimistics.length === 0;
+          if (sameLength && prev.every((m, idx) => m.id === nextRows[idx]?.id)) {
+            return prev;
           }
-          return next;
+          if (!silent) {
+            scrollModeRef.current = "auto";
+          } else if (
+            nextRows.length > prev.length - optimistics.length &&
+            isNearBottomRef.current
+          ) {
+            scrollModeRef.current = "smooth";
+          }
+          const remainingOptimistic = optimistics.filter(
+            (opt) =>
+              !nextIds.has(opt.id) &&
+              !nextRows.some(
+                (r) =>
+                  r.sender_id === data.currentUserId &&
+                  r.body === opt.body &&
+                  Math.abs(Date.parse(r.created_at) - Date.parse(opt.created_at)) < 15_000
+              )
+          );
+          return remainingOptimistic.length > 0
+            ? [...nextRows, ...remainingOptimistic]
+            : nextRows;
         });
       } catch {
         if (!silent) setErrorMsg("Network error while loading chat messages.");
@@ -87,21 +315,46 @@ export default function ProgramChatPanel({
     [isAdmin, selectedProgramId, defaultProgramName]
   );
 
-  // Initial load + 5-second background sync fallback
+  // Initial load per room (avoids double-fetch when initial GET resolves candidate's programId)
   useEffect(() => {
-    shouldScrollRef.current = true;
-    fetchMessages(false);
-    const interval = setInterval(() => {
-      fetchMessages(true);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [fetchMessages]);
+    if (selectedProgramId && lastLoadedProgramRef.current === selectedProgramId) {
+      return;
+    }
+    scrollModeRef.current = "auto";
+    isNearBottomRef.current = true;
+    setMessages([]);
+    fetchMessages({ silent: false, incremental: false });
+  }, [selectedProgramId, fetchMessages]);
 
-  // Supabase Realtime instant subscription scoped to selectedProgramId
+  // Adaptive background sync (pauses while tab is hidden; faster only when Realtime is offline)
+  useEffect(() => {
+    const intervalMs = realtimeLive ? 25_000 : 3_000;
+    const interval = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      fetchMessages({ silent: true, incremental: true });
+    }, intervalMs);
+
+    const handleVisible = () => {
+      if (document.visibilityState === "visible") {
+        fetchMessages({ silent: true, incremental: false });
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisible);
+    window.addEventListener("focus", handleVisible);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisible);
+      window.removeEventListener("focus", handleVisible);
+    };
+  }, [realtimeLive, fetchMessages]);
+
+  // Supabase Realtime instant subscription with explicit auth JWT sync (stable per room)
   useEffect(() => {
     if (!selectedProgramId) return;
     let active = true;
     const supabase = createClient();
+
     const channel = supabase
       .channel(`program-chat-${selectedProgramId}`)
       .on(
@@ -117,8 +370,19 @@ export default function ProgramChatPanel({
           const incoming = payload.new as ChatMessage;
           setMessages((prev) => {
             if (prev.some((m) => m.id === incoming.id)) return prev;
-            shouldScrollRef.current = true;
-            return [...prev, incoming];
+            // Drop matching optimistic placeholder if Realtime arrives before POST returns
+            const withoutOpt = prev.filter(
+              (m) =>
+                !(
+                  m.optimistic &&
+                  m.body === incoming.body &&
+                  Math.abs(Date.parse(m.created_at) - Date.parse(incoming.created_at)) < 15_000
+                )
+            );
+            if (isNearBottomRef.current || incoming.sender_id === currentUserIdRef.current) {
+              scrollModeRef.current = "smooth";
+            }
+            return [...withoutOpt, incoming];
           });
         }
       )
@@ -128,94 +392,144 @@ export default function ProgramChatPanel({
           event: "DELETE",
           schema: "public",
           table: "program_chat_messages",
-          filter: `program_id=eq.${selectedProgramId}`,
         },
         (payload) => {
+          // Intentionally unfiltered by program_id so deletes propagate without REPLICA IDENTITY FULL
           if (!active) return;
           const removedId = (payload.old as { id?: string })?.id;
           if (!removedId) return;
-          setMessages((prev) => prev.filter((m) => m.id !== removedId));
+          setMessages((prev) =>
+            prev.some((m) => m.id === removedId)
+              ? prev.filter((m) => m.id !== removedId)
+              : prev
+          );
         }
-      )
-      .subscribe((status) => {
+      );
+
+    // Sync active session JWT before subscribing so RLS-backed Realtime events deliver reliably
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      if (data.session?.access_token) {
+        supabase.realtime.setAuth(data.session.access_token);
+      }
+      channel.subscribe((status) => {
         if (active) {
           setRealtimeLive(status === "SUBSCRIBED");
         }
       });
+    });
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.access_token) {
+        supabase.realtime.setAuth(session.access_token);
+      }
+    });
 
     return () => {
       active = false;
       setRealtimeLive(false);
+      authSub.subscription.unsubscribe();
       supabase.removeChannel(channel);
     };
   }, [selectedProgramId]);
 
   useEffect(() => {
-    if (shouldScrollRef.current) {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-      shouldScrollRef.current = false;
-    }
+    const mode = scrollModeRef.current;
+    if (mode === "none") return;
+    bottomRef.current?.scrollIntoView({ behavior: mode });
+    scrollModeRef.current = "none";
   }, [messages]);
 
-  async function sendMessage(e?: FormEvent) {
-    if (e) e.preventDefault();
-    const body = draft.trim();
-    if (!body || sending) return;
+  const sendMessage = useCallback(
+    async (e?: FormEvent) => {
+      if (e) e.preventDefault();
+      const body = draft.trim();
+      if (!body) return;
 
-    setSending(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          programId: selectedProgramId || undefined,
-          body,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Could not send message.");
-        return;
-      }
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const optimisticMsg: ChatMessage = {
+        id: tempId,
+        program_id: selectedProgramId,
+        sender_id: currentUserId || "me",
+        sender_name: "You",
+        sender_role: currentUserRole,
+        body,
+        created_at: new Date().toISOString(),
+        optimistic: true,
+      };
+
+      setErrorMsg(null);
       setDraft("");
-      if (data.message) {
-        shouldScrollRef.current = true;
-        setMessages((prev) =>
-          prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]
-        );
-      }
-    } catch {
-      setErrorMsg("Network error while sending message.");
-    } finally {
-      setSending(false);
-    }
-  }
+      scrollModeRef.current = "smooth";
+      isNearBottomRef.current = true;
+      setMessages((prev) => [...prev, optimisticMsg]);
 
-  async function handleDeleteMessage(messageId: string) {
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            programId: selectedProgramId || undefined,
+            body,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setMessages((prev) => prev.filter((m) => m.id !== tempId));
+          setDraft((curr) => (curr ? curr : body));
+          setErrorMsg(data.error || "Could not send message.");
+          return;
+        }
+        const saved = data.message as ChatMessage | undefined;
+        if (saved) {
+          setMessages((prev) => {
+            const withoutTemp = prev.filter((m) => m.id !== tempId);
+            if (withoutTemp.some((m) => m.id === saved.id)) return withoutTemp;
+            return [...withoutTemp, saved];
+          });
+        } else {
+          setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        }
+      } catch {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setDraft((curr) => (curr ? curr : body));
+        setErrorMsg("Network error while sending message.");
+      }
+    },
+    [draft, selectedProgramId, currentUserId, currentUserRole]
+  );
+
+  const handleDeleteMessage = useCallback(async (messageId: string) => {
+    const snapshot = messagesRef.current.find((m) => m.id === messageId);
     setDeletingId(messageId);
     setErrorMsg(null);
+    setMessages((prev) => prev.filter((m) => m.id !== messageId));
+
     try {
       const res = await fetch(`/api/chat?messageId=${encodeURIComponent(messageId)}`, {
         method: "DELETE",
       });
       const data = await res.json();
       if (!res.ok) {
+        if (snapshot) {
+          setMessages((prev) => mergeIncoming(prev, [snapshot]));
+        }
         setErrorMsg(data.error || "Could not delete message.");
-        return;
       }
-      setMessages((prev) => prev.filter((m) => m.id !== messageId));
     } catch {
+      if (snapshot) {
+        setMessages((prev) => mergeIncoming(prev, [snapshot]));
+      }
       setErrorMsg("Network error while deleting message.");
     } finally {
       setDeletingId(null);
     }
-  }
+  }, []);
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      sendMessage();
+      void sendMessage();
     }
   }
 
@@ -245,7 +559,10 @@ export default function ProgramChatPanel({
             <select
               aria-label="Select program chat room"
               value={selectedProgramId}
-              onChange={(e) => setSelectedProgramId(e.target.value)}
+              onChange={(e) => {
+                lastLoadedProgramRef.current = "";
+                setSelectedProgramId(e.target.value);
+              }}
               style={{
                 background: "#080d18",
                 color: "var(--text)",
@@ -277,7 +594,7 @@ export default function ProgramChatPanel({
           <button
             type="button"
             className="btn secondary small"
-            onClick={() => fetchMessages(false)}
+            onClick={() => fetchMessages({ silent: false, incremental: false })}
             disabled={loading}
           >
             Refresh
@@ -302,6 +619,8 @@ export default function ProgramChatPanel({
 
       {/* Message Feed */}
       <div
+        ref={feedRef}
+        onScroll={handleFeedScroll}
         style={{
           height: 460,
           overflowY: "auto",
@@ -322,141 +641,60 @@ export default function ProgramChatPanel({
           </div>
         ) : (
           messages.map((msg) => {
-            const isMine = msg.sender_id === currentUserId;
-            const canDelete = isMine || isAdmin;
-            const roleLabel =
-              msg.sender_role === "superadmin"
-                ? "Superadmin"
-                : msg.sender_role === "admin"
-                ? "Admin"
-                : "Candidate";
-
+            const isMine = Boolean(msg.optimistic) || msg.sender_id === currentUserId;
             return (
-              <div
+              <ChatBubble
                 key={msg.id}
-                style={{
-                  alignSelf: isMine ? "flex-end" : "flex-start",
-                  maxWidth: "78%",
-                  minWidth: 180,
-                  padding: "10px 13px",
-                  borderRadius: 12,
-                  background: isMine ? "rgba(59, 130, 246, 0.18)" : "#0f172a",
-                  border: isMine
-                    ? "1px solid rgba(59, 130, 246, 0.4)"
-                    : "1px solid rgba(148, 163, 184, 0.2)",
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 10,
-                    marginBottom: 4,
-                  }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <strong style={{ fontSize: 12, color: isMine ? "#93c5fd" : "#e6edf7" }}>
-                      {isMine ? "You" : msg.sender_name}
-                    </strong>
-                    <span
-                      style={{
-                        fontSize: 10,
-                        padding: "1px 6px",
-                        borderRadius: 999,
-                        background:
-                          msg.sender_role === "superadmin" || msg.sender_role === "admin"
-                            ? "rgba(245, 158, 11, 0.18)"
-                            : "rgba(148, 163, 184, 0.15)",
-                        color:
-                          msg.sender_role === "superadmin" || msg.sender_role === "admin"
-                            ? "#fcd34d"
-                            : "#94a3b8",
-                      }}
-                    >
-                      {roleLabel}
-                    </span>
-                  </div>
-
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <small className="muted" style={{ fontSize: 10 }}>
-                      {new Date(msg.created_at).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </small>
-                    {canDelete && (
-                      <button
-                        type="button"
-                        title="Delete message"
-                        disabled={deletingId === msg.id}
-                        onClick={() => handleDeleteMessage(msg.id)}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          color: "#94a3b8",
-                          cursor: "pointer",
-                          padding: "0 2px",
-                          fontSize: 11,
-                        }}
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    fontSize: 13,
-                    color: "#e6edf7",
-                    lineHeight: 1.5,
-                    whiteSpace: "pre-wrap",
-                    wordBreak: "break-word",
-                  }}
-                >
-                  {msg.body}
-                </div>
-              </div>
+                msg={msg}
+                isMine={isMine}
+                canDelete={isMine || isAdmin}
+                deleting={deletingId === msg.id}
+                onDelete={handleDeleteMessage}
+              />
             );
           })
         )}
         <div ref={bottomRef} />
       </div>
 
-      {/* Composer */}
-      <form onSubmit={sendMessage} style={{ display: "flex", gap: 10, alignItems: "flex-end" }}>
+      {/* Message Composer */}
+      <form
+        onSubmit={sendMessage}
+        style={{
+          display: "flex",
+          gap: 10,
+          alignItems: "flex-end",
+        }}
+      >
         <textarea
           rows={2}
           maxLength={2000}
+          placeholder="Message your program... (Enter to send, Shift+Enter for new line)"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
-          disabled={!selectedProgramId || sending}
-          placeholder={
-            selectedProgramId
-              ? "Write a message... (Enter to send, Shift+Enter for new line)"
-              : "No program selected"
-          }
           style={{
             flex: 1,
+            resize: "vertical",
+            minHeight: 46,
+            maxHeight: 160,
             background: "#080d18",
             color: "var(--text)",
             border: "1px solid var(--line)",
             borderRadius: 10,
             padding: "10px 12px",
-            fontSize: 13,
-            resize: "none",
-            boxSizing: "border-box",
+            fontSize: 13.5,
+            lineHeight: 1.4,
+            fontFamily: "inherit",
           }}
         />
         <button
           type="submit"
           className="btn"
-          disabled={!selectedProgramId || !draft.trim() || sending}
-          style={{ height: 44, padding: "0 18px" }}
+          disabled={!draft.trim()}
+          style={{ height: 46, paddingInline: 20 }}
         >
-          {sending ? "Sending..." : "Send"}
+          Send
         </button>
       </form>
     </div>

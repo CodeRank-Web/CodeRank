@@ -16,6 +16,9 @@ interface ChatMessageRow {
   created_at: string;
 }
 
+const CHAT_SELECT =
+  "id, program_id, sender_id, sender_name, sender_role, body, created_at";
+
 export async function GET(request: Request) {
   const auth = await requireApprovedUser();
   if (auth.error) return auth.error;
@@ -23,6 +26,8 @@ export async function GET(request: Request) {
   const isAdmin = isAdminRole(auth.profile.role);
   const { searchParams } = new URL(request.url);
   const requestedProgramId = searchParams.get("programId")?.trim() || "";
+  const afterRaw = searchParams.get("after")?.trim() || "";
+  const hasValidAfter = afterRaw.length > 0 && !Number.isNaN(Date.parse(afterRaw));
 
   const admin = createAdminClient();
   let targetProgramId = isAdmin ? requestedProgramId : auth.profile.program_id || "";
@@ -32,6 +37,30 @@ export async function GET(request: Request) {
       { error: "You are not assigned to a program yet. Contact an administrator." },
       { status: 403 }
     );
+  }
+
+  // Fast incremental sync path: skips programs table query and fetches only new rows
+  if (hasValidAfter && targetProgramId) {
+    const { data: newRows, error: incErr } = await admin
+      .from("program_chat_messages")
+      .select(CHAT_SELECT)
+      .eq("program_id", targetProgramId)
+      .gte("created_at", afterRaw)
+      .order("created_at", { ascending: true })
+      .limit(100);
+
+    if (incErr) {
+      return NextResponse.json(
+        { error: `Could not sync chat messages: ${incErr.message}` },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({
+      incremental: true,
+      programId: targetProgramId,
+      messages: (newRows ?? []) as ChatMessageRow[],
+    });
   }
 
   if (!targetProgramId && isAdmin) {
@@ -58,10 +87,10 @@ export async function GET(request: Request) {
     admin.from("programs").select("id, name").eq("id", targetProgramId).maybeSingle(),
     admin
       .from("program_chat_messages")
-      .select("id, program_id, sender_id, sender_name, sender_role, body, created_at")
+      .select(CHAT_SELECT)
       .eq("program_id", targetProgramId)
       .order("created_at", { ascending: false })
-      .limit(120),
+      .limit(80),
   ]);
 
   if (!prog) {
@@ -106,7 +135,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
   }
 
-  const text = (payload.body || "").trim();
+  const rawBody = typeof payload.body === "string" ? payload.body : "";
+  const text = sanitizePlainText(rawBody, 2005);
   if (!text) {
     return NextResponse.json({ error: "Message cannot be empty." }, { status: 400 });
   }
@@ -127,19 +157,10 @@ export async function POST(request: Request) {
   }
 
   const admin = createAdminClient();
-  const { data: prog } = await admin
-    .from("programs")
-    .select("id")
-    .eq("id", targetProgramId)
-    .maybeSingle();
-
-  if (!prog) {
-    return NextResponse.json({ error: "Program not found." }, { status: 404 });
-  }
-
   const senderName =
     auth.profile.full_name?.trim() || auth.profile.email?.trim() || "Member";
 
+  // Direct insert: avoids extra programs SELECT round-trip; FK violation returns 404
   const { data: inserted, error } = await admin
     .from("program_chat_messages")
     .insert({
@@ -149,14 +170,21 @@ export async function POST(request: Request) {
       sender_role: auth.profile.role || "candidate",
       body: text,
     })
-    .select("id, program_id, sender_id, sender_name, sender_role, body, created_at")
+    .select(CHAT_SELECT)
     .single();
 
-  if (error || !inserted) {
+  if (error) {
+    if (error.code === "23503") {
+      return NextResponse.json({ error: "Program not found." }, { status: 404 });
+    }
     return NextResponse.json(
-      { error: error?.message || "Failed to send message." },
+      { error: error.message || "Failed to send message." },
       { status: 500 }
     );
+  }
+
+  if (!inserted) {
+    return NextResponse.json({ error: "Failed to send message." }, { status: 500 });
   }
 
   return NextResponse.json({ message: inserted });
