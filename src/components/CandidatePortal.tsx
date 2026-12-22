@@ -88,6 +88,8 @@ export default function CandidatePortal({
     void import("@/components/CandidateQuestionBankPanel");
   }, []);
 
+  const [inLiveCall, setInLiveCall] = useState(false);
+
   const prefetchLiveRoom = useCallback(() => {
     void import("@/components/LiveRoomPanel");
   }, []);
@@ -343,24 +345,32 @@ export default function CandidatePortal({
             </section>
           )}
 
-          {tab === "live" && (
-            <section>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">REALTIME COLLABORATION</div>
-                  <h1>Live Room</h1>
-                  <p className="sub">
-                    Voice chat, HD camera, and 1080p screen sharing scoped to your program.
-                  </p>
-                </div>
-                <span className="pill">● LiveKit Cloud</span>
-              </div>
+          {(tab === "live" || inLiveCall) && (
+            <>
+              {tab === "live" && (
+                <section>
+                  <div className="page-head">
+                    <div>
+                      <div className="eyebrow">REALTIME COLLABORATION</div>
+                      <h1>Live Room</h1>
+                      <p className="sub">
+                        Voice chat, HD camera, and 1080p screen sharing scoped to your program.
+                      </p>
+                    </div>
+                    <span className="pill">● LiveKit Cloud</span>
+                  </div>
+                </section>
+              )}
               <LiveRoomPanel
+                key="candidate-live-room-panel"
                 isAdmin={profile.role === "admin" || profile.role === "superadmin"}
                 defaultProgramId={profile.program_id ?? ""}
                 defaultProgramName={profile.programs?.name ?? ""}
+                isDocked={tab !== "live" && inLiveCall}
+                onCallStateChange={setInLiveCall}
+                onReturnToRoom={() => setTab("live")}
               />
-            </section>
+            </>
           )}
         </div>
       </main>

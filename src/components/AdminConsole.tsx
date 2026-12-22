@@ -122,6 +122,8 @@ export default function AdminConsole({
     });
   }, [tab]);
 
+  const [inLiveCall, setInLiveCall] = useState(false);
+
   const prefetchLiveRoom = useCallback(() => {
     void import("@/components/LiveRoomPanel");
   }, []);
@@ -1335,25 +1337,33 @@ export default function AdminConsole({
             </section>
           )}
           {/* LIVE ROOM (MODULE 2: LIVEKIT VOICE, HD VIDEO & 1080P SCREEN SHARE) */}
-          {tab === "live" && (
-            <section>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">REALTIME COLLABORATION</div>
-                  <h1>Live Room</h1>
-                  <p className="sub">
-                    Join your active program&apos;s voice/video/screen-share room or open a 1-on-1 code review room.
-                  </p>
-                </div>
-                <span className="pill">● LiveKit Cloud</span>
-              </div>
+          {(tab === "live" || inLiveCall) && (
+            <>
+              {tab === "live" && (
+                <section>
+                  <div className="page-head">
+                    <div>
+                      <div className="eyebrow">REALTIME COLLABORATION</div>
+                      <h1>Live Room</h1>
+                      <p className="sub">
+                        Join your active program&apos;s voice/video/screen-share room or open a 1-on-1 code review room.
+                      </p>
+                    </div>
+                    <span className="pill">● LiveKit Cloud</span>
+                  </div>
+                </section>
+              )}
               <LiveRoomPanel
+                key="admin-live-room-panel"
                 isAdmin={true}
                 programs={programs}
                 defaultProgramId={activeProgramId}
                 defaultProgramName={activeProgram?.name ?? "All programs"}
+                isDocked={tab !== "live" && inLiveCall}
+                onCallStateChange={setInLiveCall}
+                onReturnToRoom={() => setTab("live")}
               />
-            </section>
+            </>
           )}
 
           {/* TASK MANAGER (MODULE 6: PROGRAM TASK ALLOCATION & LATE PENALTY) */}

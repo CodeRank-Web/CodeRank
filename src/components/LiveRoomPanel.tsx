@@ -21,6 +21,9 @@ interface LiveRoomPanelProps {
   initialRoomKind?: "program" | "review";
   initialRoomSlug?: string;
   isPopup?: boolean;
+  isDocked?: boolean;
+  onCallStateChange?: (active: boolean) => void;
+  onReturnToRoom?: () => void;
 }
 
 interface SessionState {
@@ -93,6 +96,8 @@ function MeetWorkspace({
   isAdmin,
   isFullscreen,
   isPopup,
+  isDocked,
+  pipMinimized,
   onLeave,
   onToggleFullscreen,
   onPopOut,
@@ -101,6 +106,8 @@ function MeetWorkspace({
   isAdmin: boolean;
   isFullscreen: boolean;
   isPopup: boolean;
+  isDocked: boolean;
+  pipMinimized: boolean;
   onLeave: () => void;
   onToggleFullscreen: () => void;
   onPopOut: () => void;
@@ -532,10 +539,73 @@ function MeetWorkspace({
     return a.createdAt - b.createdAt;
   });
 
-  const stageHeight = isFullscreen || isPopup ? "calc(100vh - 150px)" : 540;
+  const stageHeight = isDocked
+    ? 215
+    : isFullscreen || isPopup
+    ? "calc(100vh - 150px)"
+    : 540;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      {isDocked && (
+        <style>{`
+          .coderank-pip-stage .lk-control-bar { display: none !important; }
+          .coderank-pip-stage .lk-focus-layout-wrapper,
+          .coderank-pip-stage .lk-grid-layout-wrapper { height: 100% !important; padding: 4px !important; }
+        `}</style>
+      )}
+      {isDocked ? (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 6,
+            padding: "6px 8px",
+            background: "#0c1425",
+            borderBottom: pipMinimized ? "none" : "1px solid var(--line)",
+            flexWrap: "wrap",
+          }}
+        >
+          <div className="actions" style={{ gap: 5, flexWrap: "wrap" }}>
+            <button
+              className={`btn small ${isMicrophoneEnabled ? "success" : "secondary"}`}
+              disabled={busy === "mic"}
+              onClick={toggleMic}
+              style={{ padding: "4px 8px", fontSize: 11 }}
+              title={isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone"}
+            >
+              {isMicrophoneEnabled ? "🎙 On" : "🔇 Off"}
+            </button>
+            <button
+              className={`btn small ${isCameraEnabled ? "success" : "secondary"}`}
+              disabled={busy === "cam"}
+              onClick={toggleCam}
+              style={{ padding: "4px 8px", fontSize: 11 }}
+              title={isCameraEnabled ? "Turn camera off" : "Turn camera on"}
+            >
+              {isCameraEnabled ? "📹 On" : "📷 Off"}
+            </button>
+            <button
+              className={`btn small ${isScreenShareEnabled ? "" : "secondary"}`}
+              disabled={busy === "screen"}
+              onClick={toggleScreenShare}
+              style={{ padding: "4px 8px", fontSize: 11 }}
+              title={isScreenShareEnabled ? "Stop screen share" : "Share screen"}
+            >
+              {isScreenShareEnabled ? "⏹ Stop" : "🖥 Share"}
+            </button>
+          </div>
+          <button
+            className="btn danger small"
+            onClick={onLeave}
+            style={{ padding: "4px 9px", fontSize: 11 }}
+          >
+            Leave
+          </button>
+        </div>
+      ) : (
+      <>
       {/* Google Meet Controls Bar */}
       <div
         style={{
@@ -732,10 +802,14 @@ function MeetWorkspace({
         </div>
       )}
 
+      </>
+      )}
+
       {/* Main Stage + Optional Google Meet Side Drawer (Q&A / Polls) */}
       <div
+        className={isDocked ? "coderank-pip-stage" : undefined}
         style={{
-          display: "flex",
+          display: isDocked && pipMinimized ? "none" : "flex",
           flex: 1,
           minHeight: 0,
           height: stageHeight,
@@ -746,7 +820,7 @@ function MeetWorkspace({
           <VideoConference />
         </div>
 
-        {sideTab !== "none" && (
+        {!isDocked && sideTab !== "none" && (
           <aside
             style={{
               width: 340,
@@ -1265,6 +1339,9 @@ export default function LiveRoomPanel({
   initialRoomKind = "program",
   initialRoomSlug = "",
   isPopup = false,
+  isDocked = false,
+  onCallStateChange,
+  onReturnToRoom,
 }: LiveRoomPanelProps) {
   const [selectedProgramId, setSelectedProgramId] = useState(defaultProgramId);
   const [roomKind, setRoomKind] = useState<"program" | "review">(initialRoomKind);
@@ -1276,6 +1353,23 @@ export default function LiveRoomPanel({
   const [errText, setErrText] = useState<string | null>(null);
   const [poppedOutNotice, setPoppedOutNotice] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pipMinimized, setPipMinimized] = useState(false);
+
+  useEffect(() => {
+    onCallStateChange?.(Boolean(session));
+  }, [session, onCallStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onCallStateChange?.(false);
+    };
+  }, [onCallStateChange]);
+
+  useEffect(() => {
+    if (!isDocked) {
+      setPipMinimized(false);
+    }
+  }, [isDocked]);
 
   const roomWrapperRef = useRef<HTMLDivElement | null>(null);
   const autoJoinedRef = useRef(false);
@@ -1509,9 +1603,10 @@ export default function LiveRoomPanel({
   }, [roomKind, selectedProgramId, reviewCode, isAdmin]);
 
   if (session) {
+    const dockedActive = Boolean(isDocked && !isPopup);
     return (
       <div
-        className={isPopup ? undefined : "panel"}
+        className={isPopup || dockedActive ? undefined : "panel"}
         style={
           isPopup
             ? {
@@ -1522,27 +1617,101 @@ export default function LiveRoomPanel({
                 padding: 10,
                 boxSizing: "border-box",
               }
+            : dockedActive
+            ? {
+                position: "fixed",
+                right: 18,
+                bottom: 18,
+                width: pipMinimized ? 315 : 390,
+                maxWidth: "calc(100vw - 24px)",
+                zIndex: 9998,
+                background: "#0b1220",
+                border: "1px solid rgba(59, 130, 246, 0.55)",
+                borderRadius: 14,
+                boxShadow: "0 18px 48px rgba(0, 0, 0, 0.7)",
+                overflow: "hidden",
+                display: "flex",
+                flexDirection: "column",
+              }
             : undefined
         }
       >
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 10,
-            alignItems: "center",
-            justifyContent: "space-between",
-            marginBottom: 10,
-          }}
-        >
-          <div>
-            <h3 style={{ margin: 0 }}>{session.roomLabel}</h3>
-            <small className="muted">
-              Room ID: <code>{session.roomName}</code> · Hand Raise, Q&amp;A, Live Polls &amp; Pop-out enabled
-            </small>
+        {dockedActive ? (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 8,
+              padding: "8px 10px",
+              background: "#0f172a",
+              borderBottom: "1px solid var(--line)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+              <span
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: "50%",
+                  background: "#22c55e",
+                  flexShrink: 0,
+                }}
+              />
+              <strong
+                style={{
+                  fontSize: 12,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {session.roomLabel}
+              </strong>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+              {onReturnToRoom && (
+                <button
+                  type="button"
+                  className="btn secondary small"
+                  onClick={onReturnToRoom}
+                  style={{ padding: "3px 7px", fontSize: 11 }}
+                  title="Return to full Live Room view"
+                >
+                  ↗ Room
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn secondary small"
+                onClick={() => setPipMinimized((prev) => !prev)}
+                style={{ padding: "3px 7px", fontSize: 11 }}
+                title={pipMinimized ? "Show video preview" : "Minimize to audio bar"}
+              >
+                {pipMinimized ? "▢" : "—"}
+              </button>
+            </div>
           </div>
-          <span className="pill">● LiveKit Meet</span>
-        </div>
+        ) : (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 10,
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: 10,
+            }}
+          >
+            <div>
+              <h3 style={{ margin: 0 }}>{session.roomLabel}</h3>
+              <small className="muted">
+                Room ID: <code>{session.roomName}</code> · Switch tabs anytime to stay in floating PiP
+              </small>
+            </div>
+            <span className="pill">● LiveKit Meet</span>
+          </div>
+        )}
 
         <div
           ref={roomWrapperRef}
@@ -1590,6 +1759,8 @@ export default function LiveRoomPanel({
               isAdmin={isAdmin || session.role === "admin" || session.role === "superadmin"}
               isFullscreen={isFullscreen}
               isPopup={isPopup}
+              isDocked={dockedActive}
+              pipMinimized={pipMinimized}
               onLeave={leaveRoom}
               onToggleFullscreen={toggleFullscreen}
               onPopOut={openPopOutWindow}
