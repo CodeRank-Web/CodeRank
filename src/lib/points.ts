@@ -233,10 +233,10 @@ async function _computeUnifiedLeaderboardUncached(
   return { ranked, pointsByUserId };
 }
 export async function syncCandidateProfilePoints(candidateId: string): Promise<{
-  invalidateLeaderboardCache();
   totalPoints: number;
   rankTitle: string;
 } | null> {
+  invalidateLeaderboardCache();
   const admin = createAdminClient();
   const [{ data: assignments }, { data: solutions }, { data: questions }] = await Promise.all([
     admin
