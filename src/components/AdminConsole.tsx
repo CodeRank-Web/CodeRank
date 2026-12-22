@@ -145,6 +145,13 @@ export default function AdminConsole({
     candidate: Profile;
     mode: "approve" | "demote";
   } | null>(null);
+  const [confirmActionModal, setConfirmActionModal] = useState<{
+    candidateId: string;
+    name: string;
+    email: string;
+    role: string;
+    action: "make_admin" | "revoke";
+  } | null>(null);
   const [modalProgramId, setModalProgramId] = useState("");
 
   const [overview, setOverview] = useState<OverviewData | null>(initialData?.overview ?? null);
@@ -478,6 +485,20 @@ export default function AdminConsole({
       notify("Network error while updating member.", true);
     } finally {
       setBusyAction(null);
+    }
+  }
+
+  async function handleConfirmMemberAction() {
+    if (!confirmActionModal) return;
+    const { candidateId, action } = confirmActionModal;
+    try {
+      if (action === "make_admin") {
+        await updateCandidate(candidateId, { role: "admin" });
+      } else {
+        await updateCandidate(candidateId, { status: "rejected" });
+      }
+    } finally {
+      setConfirmActionModal(null);
     }
   }
 
@@ -1092,13 +1113,13 @@ export default function AdminConsole({
                           <td>
                             <div className="actions">
                               {c.role === "candidate" && (
-                                <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "admin" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Make admin"}</button>
+                                <button className="btn secondary small" onClick={() => setConfirmActionModal({ candidateId: c.id, name: c.full_name || c.email || "this member", email: c.email || "", role: c.role, action: "make_admin" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Make admin"}</button>
                               )}
                               {isSuperAdmin && c.role === "admin" && c.id !== adminProfile.id && (
                                 <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "candidate" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Set candidate"}</button>
                               )}
                               {c.id !== adminProfile.id && c.role !== "superadmin" && (
-                                <button className="btn danger small" onClick={() => updateCandidate(c.id, { status: "rejected" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Revoke"}</button>
+                                <button className="btn danger small" onClick={() => setConfirmActionModal({ candidateId: c.id, name: c.full_name || c.email || "this member", email: c.email || "", role: c.role, action: "revoke" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Revoke"}</button>
                               )}
                             </div>
                           </td>
@@ -1656,6 +1677,79 @@ export default function AdminConsole({
           </div>
         </div>
       )}
+
+      {confirmActionModal && (() => {
+        const isSaving = busyAction === `cand:${confirmActionModal.candidateId}`;
+        const isPromote = confirmActionModal.action === "make_admin";
+        return (
+          <div
+            className="modal-back"
+            onClick={() => {
+              if (!isSaving) setConfirmActionModal(null);
+            }}
+          >
+            <div className="modal" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-head">
+                <h3 style={{ margin: 0 }}>
+                  {isPromote ? "Promote member to admin?" : "Revoke member access?"}
+                </h3>
+                <button
+                  type="button"
+                  className="close"
+                  disabled={isSaving}
+                  onClick={() => setConfirmActionModal(null)}
+                >
+                  ×
+                </button>
+              </div>
+              <p className="hint" style={{ marginTop: 6 }}>
+                {isPromote ? (
+                  <>
+                    Grant <strong>{confirmActionModal.name}</strong>
+                    {confirmActionModal.email && confirmActionModal.email !== confirmActionModal.name
+                      ? ` (${confirmActionModal.email})`
+                      : ""}{" "}
+                    admin access across <strong>all programs</strong>? They will be able to
+                    approve or revoke candidates, manage questions and tasks, and moderate chats.
+                  </>
+                ) : (
+                  <>
+                    Revoke access for <strong>{confirmActionModal.name}</strong>
+                    {confirmActionModal.email && confirmActionModal.email !== confirmActionModal.name
+                      ? ` (${confirmActionModal.email})`
+                      : ""}?
+                    {confirmActionModal.role === "admin"
+                      ? " They will lose admin access across all programs and be blocked from the portal until re-approved."
+                      : " They will lose access to the candidate portal until re-approved."}
+                  </>
+                )}
+              </p>
+              <div className="actions" style={{ marginTop: 18 }}>
+                <button
+                  type="button"
+                  className={isPromote ? "btn success" : "btn danger"}
+                  disabled={isSaving}
+                  onClick={() => { void handleConfirmMemberAction(); }}
+                >
+                  {isSaving
+                    ? "Saving..."
+                    : isPromote
+                      ? "Confirm promotion"
+                      : "Confirm revoke"}
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  disabled={isSaving}
+                  onClick={() => setConfirmActionModal(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
 
 

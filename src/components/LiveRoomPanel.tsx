@@ -1458,6 +1458,25 @@ export default function LiveRoomPanel({
     };
   }, []);
 
+  const mountedRef = useRef(true);
+  const activeKeyRef = useRef(currentRoomKey);
+
+  useEffect(() => {
+    activeKeyRef.current = currentRoomKey;
+  }, [currentRoomKey]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const stale = prewarmedRef.current;
+      if (stale) {
+        prewarmedRef.current = null;
+        void stale.room.disconnect().catch(() => {});
+      }
+    };
+  }, []);
+
   const fetchAndPrepare = useCallback(
     async (
       targetKey: string,
@@ -1500,6 +1519,18 @@ export default function LiveRoomPanel({
             role: data.role || "candidate",
           };
 
+          // Abort if component unmounted or room selector changed while token fetch was in flight
+          if (!mountedRef.current || activeKeyRef.current !== targetKey) {
+            return null;
+          }
+
+          // Disconnect any stale pre-warmed Room before replacing it
+          const prevPrewarmed = prewarmedRef.current;
+          if (prevPrewarmed) {
+            prewarmedRef.current = null;
+            void prevPrewarmed.room.disconnect().catch(() => {});
+          }
+
           const room = new Room({
             adaptiveStream: true,
             dynacast: true,
@@ -1536,6 +1567,12 @@ export default function LiveRoomPanel({
   // Background pre-warm when idle on the Join screen
   useEffect(() => {
     if (session || autoJoin) return;
+    const stale = prewarmedRef.current;
+    if (stale && (stale.key !== currentRoomKey || Date.now() - stale.fetchedAt >= 90 * 60_000)) {
+      prewarmedRef.current = null;
+      void stale.room.disconnect().catch(() => {});
+    }
+
     if (roomKind === "review" && !reviewCode.trim()) {
       setRoomReady(false);
       return;
@@ -1579,6 +1616,10 @@ export default function LiveRoomPanel({
 
     // Instant path: reuse pre-warmed token & Room instance
     const cached = prewarmedRef.current;
+    if (cached && (cached.key !== currentRoomKey || Date.now() - cached.fetchedAt >= 90 * 60_000)) {
+      prewarmedRef.current = null;
+      void cached.room.disconnect().catch(() => {});
+    }
     if (cached && cached.key === currentRoomKey && Date.now() - cached.fetchedAt < 90 * 60_000) {
       prewarmedRef.current = null;
       setRoomReady(false);
