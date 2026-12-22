@@ -1270,13 +1270,29 @@ export default function LiveRoomPanel({
   const [roomKind, setRoomKind] = useState<"program" | "review">(initialRoomKind);
   const [reviewCode, setReviewCode] = useState(initialRoomSlug);
   const [session, setSession] = useState<SessionState | null>(null);
+  const [activeRoom, setActiveRoom] = useState<Room | undefined>(undefined);
   const [joining, setJoining] = useState(false);
+  const [roomReady, setRoomReady] = useState(false);
   const [errText, setErrText] = useState<string | null>(null);
   const [poppedOutNotice, setPoppedOutNotice] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const roomWrapperRef = useRef<HTMLDivElement | null>(null);
   const autoJoinedRef = useRef(false);
+  const prewarmedRef = useRef<{
+    key: string;
+    session: SessionState;
+    room: Room;
+    fetchedAt: number;
+  } | null>(null);
+  const inflightRef = useRef<{
+    key: string;
+    promise: Promise<{ session: SessionState; room: Room } | null>;
+  } | null>(null);
+
+  const currentRoomKey = `${roomKind}:${selectedProgramId}:${
+    roomKind === "review" ? reviewCode.trim().toLowerCase() : ""
+  }`;
 
   useEffect(() => {
     if (defaultProgramId && !session) {
@@ -1294,6 +1310,109 @@ export default function LiveRoomPanel({
     };
   }, []);
 
+  const fetchAndPrepare = useCallback(
+    async (
+      targetKey: string,
+      opts: { programId?: string; kind: "program" | "review"; slug?: string; silent?: boolean }
+    ): Promise<{ session: SessionState; room: Room } | null> => {
+      const existing = prewarmedRef.current;
+      if (existing && existing.key === targetKey && Date.now() - existing.fetchedAt < 90 * 60_000) {
+        return { session: existing.session, room: existing.room };
+      }
+
+      if (inflightRef.current && inflightRef.current.key === targetKey) {
+        return inflightRef.current.promise;
+      }
+
+      const promise = (async () => {
+        try {
+          const res = await fetch("/api/rooms/token", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              programId: opts.programId || undefined,
+              roomKind: opts.kind,
+              roomSlug: opts.kind === "review" ? opts.slug : undefined,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            if (!opts.silent) {
+              setErrText(data.error || "Could not connect to LiveKit room.");
+            }
+            return null;
+          }
+
+          const nextSession: SessionState = {
+            token: data.token,
+            url: data.url,
+            roomName: data.roomName,
+            roomLabel: data.roomLabel,
+            participantName: data.participantName || "Member",
+            role: data.role || "candidate",
+          };
+
+          const room = new Room({
+            adaptiveStream: true,
+            dynacast: true,
+          });
+          // Warm DNS, TLS, and LiveKit /settings/regions before Join is clicked
+          void room.prepareConnection(nextSession.url, nextSession.token).catch(() => {});
+
+          prewarmedRef.current = {
+            key: targetKey,
+            session: nextSession,
+            room,
+            fetchedAt: Date.now(),
+          };
+          setRoomReady(true);
+          return { session: nextSession, room };
+        } catch {
+          if (!opts.silent) {
+            setErrText("Network error while requesting room token.");
+          }
+          return null;
+        } finally {
+          if (inflightRef.current?.key === targetKey) {
+            inflightRef.current = null;
+          }
+        }
+      })();
+
+      inflightRef.current = { key: targetKey, promise };
+      return promise;
+    },
+    []
+  );
+
+  // Background pre-warm when idle on the Join screen
+  useEffect(() => {
+    if (session || autoJoin) return;
+    if (roomKind === "review" && !reviewCode.trim()) {
+      setRoomReady(false);
+      return;
+    }
+
+    const cached = prewarmedRef.current;
+    if (cached && cached.key === currentRoomKey && Date.now() - cached.fetchedAt < 90 * 60_000) {
+      setRoomReady(true);
+      return;
+    }
+
+    setRoomReady(false);
+    const delay = roomKind === "review" ? 350 : 0;
+    const timer = setTimeout(() => {
+      void fetchAndPrepare(currentRoomKey, {
+        programId: selectedProgramId,
+        kind: roomKind,
+        slug: reviewCode,
+        silent: true,
+      });
+    }, delay);
+
+    return () => clearTimeout(timer);
+  }, [session, autoJoin, roomKind, reviewCode, selectedProgramId, currentRoomKey, fetchAndPrepare]);
+
   const toggleFullscreen = useCallback(async () => {
     try {
       if (!document.fullscreenElement && roomWrapperRef.current) {
@@ -1307,43 +1426,41 @@ export default function LiveRoomPanel({
   }, []);
 
   const joinRoom = useCallback(async () => {
-    setJoining(true);
     setErrText(null);
     setPoppedOutNotice(false);
+
+    // Instant path: reuse pre-warmed token & Room instance
+    const cached = prewarmedRef.current;
+    if (cached && cached.key === currentRoomKey && Date.now() - cached.fetchedAt < 90 * 60_000) {
+      prewarmedRef.current = null;
+      setRoomReady(false);
+      setActiveRoom(cached.room);
+      setSession(cached.session);
+      return;
+    }
+
+    setJoining(true);
     try {
-      const res = await fetch("/api/rooms/token", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          programId: selectedProgramId || undefined,
-          roomKind,
-          roomSlug: roomKind === "review" ? reviewCode : undefined,
-        }),
+      const prepared = await fetchAndPrepare(currentRoomKey, {
+        programId: selectedProgramId,
+        kind: roomKind,
+        slug: reviewCode,
+        silent: false,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrText(data.error || "Could not connect to LiveKit room.");
-        return;
-      }
-      setSession({
-        token: data.token,
-        url: data.url,
-        roomName: data.roomName,
-        roomLabel: data.roomLabel,
-        participantName: data.participantName || "Member",
-        role: data.role || "candidate",
-      });
-    } catch {
-      setErrText("Network error while requesting room token.");
+      if (!prepared) return;
+      prewarmedRef.current = null;
+      setRoomReady(false);
+      setActiveRoom(prepared.room);
+      setSession(prepared.session);
     } finally {
       setJoining(false);
     }
-  }, [selectedProgramId, roomKind, reviewCode]);
+  }, [currentRoomKey, selectedProgramId, roomKind, reviewCode, fetchAndPrepare]);
 
   useEffect(() => {
     if (autoJoin && !autoJoinedRef.current) {
       autoJoinedRef.current = true;
-      joinRoom();
+      void joinRoom();
     }
   }, [autoJoin, joinRoom]);
 
@@ -1353,6 +1470,11 @@ export default function LiveRoomPanel({
     }
     setIsFullscreen(false);
     setSession(null);
+    setActiveRoom(undefined);
+  }, []);
+
+  const handleRoomError = useCallback((err: Error) => {
+    setErrText(err.message || "Could not connect to LiveKit room.");
   }, []);
 
   const openPopOutWindow = useCallback(() => {
@@ -1381,6 +1503,7 @@ export default function LiveRoomPanel({
     }
     setIsFullscreen(false);
     setSession(null);
+    setActiveRoom(undefined);
     setPoppedOutNotice(true);
     popup.focus();
   }, [roomKind, selectedProgramId, reviewCode, isAdmin]);
@@ -1441,12 +1564,14 @@ export default function LiveRoomPanel({
           }
         >
           <LiveKitRoom
+            room={activeRoom}
             serverUrl={session.url}
             token={session.token}
             connect={true}
             audio={false}
             video={false}
             onDisconnected={leaveRoom}
+            onError={handleRoomError}
             data-lk-theme="dark"
             style={{
               borderRadius: isFullscreen || isPopup ? 8 : 12,
@@ -1460,7 +1585,7 @@ export default function LiveRoomPanel({
             }}
           >
             <IdleRoomGuard />
-          <RoomAudioRenderer />
+            <RoomAudioRenderer />
             <MeetWorkspace
               isAdmin={isAdmin || session.role === "admin" || session.role === "superadmin"}
               isFullscreen={isFullscreen}
@@ -1548,7 +1673,7 @@ export default function LiveRoomPanel({
       {errText && (
         <div style={{ color: "var(--rose)", fontSize: 13, marginTop: 10 }}>{errText}</div>
       )}
-      <div className="actions" style={{ marginTop: 16, gap: 10, flexWrap: "wrap" }}>
+      <div className="actions" style={{ marginTop: 16, gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <button className="btn" disabled={joining} onClick={joinRoom}>
           {joining ? "Connecting..." : "Join live room"}
         </button>
@@ -1561,6 +1686,11 @@ export default function LiveRoomPanel({
           >
             ⧉ Open in Pop-out Window
           </button>
+        )}
+        {roomReady && !joining && (
+          <small className="muted" style={{ fontSize: 12, color: "#86efac" }}>
+            ● Edge ready
+          </small>
         )}
       </div>
     </div>

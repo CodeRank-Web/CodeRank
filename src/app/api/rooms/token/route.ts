@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { AccessToken, TrackSource } from "livekit-server-sdk";
+import { AccessToken } from "livekit-server-sdk";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -60,11 +60,19 @@ export async function POST(request: Request) {
     }
 
     if (targetProgramId) {
-      const { data: prog } = await admin
-        .from("programs")
-        .select("id, name, slug")
-        .eq("id", targetProgramId)
-        .maybeSingle();
+      let prog =
+        auth.profile.programs && auth.profile.programs.id === targetProgramId
+          ? auth.profile.programs
+          : null;
+
+      if (!prog) {
+        const { data } = await admin
+          .from("programs")
+          .select("id, name, slug")
+          .eq("id", targetProgramId)
+          .maybeSingle();
+        prog = data ?? null;
+      }
 
       if (!prog) {
         return NextResponse.json({ error: "Program not found." }, { status: 404 });
