@@ -18,6 +18,54 @@ import {
   normalizeLanguageId,
 } from "@/lib/languages";
 
+const DRAFT_PREFIX = "coderank:draft:v1:";
+const DRAFT_LANG_PREFIX = "coderank:draft-lang:v1:";
+
+function readLocalDraft(questionId: string, lang: string): string | null {
+  try {
+    if (typeof window === "undefined") return null;
+    return window.localStorage.getItem(`${DRAFT_PREFIX}${questionId}:${lang}`);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalDraft(questionId: string, lang: string, value: string): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(`${DRAFT_PREFIX}${questionId}:${lang}`, value);
+  } catch {
+    // Ignore storage quota or private-mode restrictions
+  }
+}
+
+function clearLocalDraft(questionId: string, lang: string): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.removeItem(`${DRAFT_PREFIX}${questionId}:${lang}`);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readLocalDraftLang(questionId: string): string | null {
+  try {
+    if (typeof window === "undefined") return null;
+    return window.localStorage.getItem(`${DRAFT_LANG_PREFIX}${questionId}`);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalDraftLang(questionId: string, lang: string): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(`${DRAFT_LANG_PREFIX}${questionId}`, lang);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 interface SampleCase {
   input: string;
   expectedOutput: string;
@@ -136,9 +184,17 @@ export default function CandidateQuestionBankPanel() {
       if (list.length > 0 && !selectedId) {
         const first = list[0];
         setSelectedId(first.id);
-        const initLang = normalizeLanguageId(first.savedLanguage || first.language || "javascript");
+        const savedLangPref = readLocalDraftLang(first.id);
+        const initLang = normalizeLanguageId(
+          savedLangPref || first.savedLanguage || first.language || "javascript"
+        );
+        const localDraft = readLocalDraft(first.id, initLang);
         setLanguage(initLang);
-        setCode(first.savedCode || first.starterCode || getDefaultTemplate(initLang));
+        setCode(
+          localDraft !== null
+            ? localDraft
+            : first.savedCode || first.starterCode || getDefaultTemplate(initLang)
+        );
       }
     } catch {
       setErrorMsg("Network error while loading question bank.");
@@ -182,9 +238,13 @@ export default function CandidateQuestionBankPanel() {
 
   function selectQuestion(q: BankQuestion) {
     setSelectedId(q.id);
-    const lang = normalizeLanguageId(q.savedLanguage || q.language || "javascript");
+    const savedLangPref = readLocalDraftLang(q.id);
+    const lang = normalizeLanguageId(savedLangPref || q.savedLanguage || q.language || "javascript");
+    const localDraft = readLocalDraft(q.id, lang);
     setLanguage(lang);
-    setCode(q.savedCode || q.starterCode || getDefaultTemplate(lang));
+    setCode(
+      localDraft !== null ? localDraft : q.savedCode || q.starterCode || getDefaultTemplate(lang)
+    );
     setCustomInput("");
     setRunError(null);
     setExecView(null);
@@ -195,10 +255,28 @@ export default function CandidateQuestionBankPanel() {
 
   function handleLanguageChange(nextLang: string) {
     setLanguage(nextLang);
+    if (selectedId) {
+      writeLocalDraftLang(selectedId, nextLang);
+      const localDraft = readLocalDraft(selectedId, nextLang);
+      if (localDraft !== null) {
+        setCode(localDraft);
+        return;
+      }
+    }
     if (isAnyDefaultTemplate(code)) {
       setCode(getDefaultTemplate(nextLang));
     }
   }
+
+  // Debounced localStorage draft auto-save per (questionId, language)
+  useEffect(() => {
+    if (!selectedId) return;
+    const timer = setTimeout(() => {
+      writeLocalDraft(selectedId, language, code);
+      writeLocalDraftLang(selectedId, language);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [selectedId, language, code]);
 
   const execute = useCallback(
     async (mode: "run" | "submit") => {
@@ -232,6 +310,9 @@ export default function CandidateQuestionBankPanel() {
             stderr: data.stderr || "",
           });
         } else {
+          if (data.correct) {
+            clearLocalDraft(selectedQuestion.id, language);
+          }
           setExecView({
             mode: "submit",
             correct: Boolean(data.correct),

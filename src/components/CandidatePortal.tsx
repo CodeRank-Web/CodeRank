@@ -90,6 +90,17 @@ export default function CandidatePortal({
 
   const [inLiveCall, setInLiveCall] = useState(false);
 
+  useEffect(() => {
+    const labels: Record<PortalTab, string> = {
+      tasks: "My Tasks",
+      questions: "Question Bank",
+      leaderboard: "Leaderboard",
+      chat: "Program Chat",
+      live: "Live Room",
+    };
+    document.title = `${inLiveCall ? "🔴 " : ""}${labels[tab] || "Portal"} · CodeRank`;
+  }, [tab, inLiveCall]);
+
   const prefetchLiveRoom = useCallback(() => {
     void import("@/components/LiveRoomPanel");
   }, []);

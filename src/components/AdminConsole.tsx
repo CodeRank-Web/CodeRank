@@ -621,15 +621,37 @@ export default function AdminConsole({
   }
 
   const pendingCandidates = candidates.filter((c) => c.status === "pending");
+  const pendingCount =
+    candidates.length > 0 ? pendingCandidates.length : (overview?.stats.pendingApprovals ?? 0);
   const approvedCandidates = candidates.filter((c) => c.status === "approved");
   const maxPoints = Math.max(100, ...leaderboard.map((l) => l.points));
 
   const activeProgram = programs.find((p) => p.id === activeProgramId) ?? null;
 
+  useEffect(() => {
+    const tabLabelMap: Partial<Record<AdminTab, string>> = {
+      overview: "Overview",
+      programs: "Programs",
+      candidates: "Candidates",
+      questions: "Question Bank",
+      submissions: "Submissions",
+      leaderboard: "Leaderboard",
+      tasks: "Task Manager",
+      chat: "Program Chat",
+      zip_submissions: "ZIP Submissions",
+      live: "Live Room",
+      bans: "Bans & Moderation",
+      settings: "Settings",
+    };
+    const fallbackLabel = tab.replace(/_/g, " ").replace(/\w/g, (ch) => ch.toUpperCase());
+    const prefix = `${pendingCount > 0 ? `(${pendingCount}) ` : ""}${inLiveCall ? "🔴 " : ""}`;
+    document.title = `${prefix}${tabLabelMap[tab] || fallbackLabel} · CodeRank Admin`;
+  }, [tab, pendingCount, inLiveCall]);
+
   const navItems: Array<{ id: AdminTab; label: string; ico: string; badge?: number }> = [
     { id: "overview", label: "Overview", ico: "▦" },
     { id: "programs", label: "Programs", ico: "◈", badge: programs.length },
-    { id: "candidates", label: "Candidates", ico: "♙", badge: pendingCandidates.length },
+    { id: "candidates", label: "Candidates", ico: "♙", badge: pendingCount },
     { id: "questions", label: "Question bank", ico: "▤" },
     { id: "submissions", label: "Submissions", ico: "▣" },
     { id: "tasks", label: "Task manager", ico: "📋" },
