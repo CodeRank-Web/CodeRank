@@ -1,3 +1,4 @@
+import { adminUserRemoveSchema, parseJsonBody } from "@/lib/validation";
 import { NextResponse } from "next/server";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -11,17 +12,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Admin access required." }, { status: 403 });
   }
 
-  let body: { userId?: string } = {};
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
-  }
-
-  const userId = body.userId?.trim();
-  if (!userId) {
-    return NextResponse.json({ error: "userId is required." }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request, adminUserRemoveSchema);
+  if (parsed.error) return parsed.error;
+  const userId = parsed.data.userId;
   if (userId === auth.profile.id) {
     return NextResponse.json({ error: "You cannot remove your own account." }, { status: 400 });
   }

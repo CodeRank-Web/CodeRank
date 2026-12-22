@@ -1,3 +1,4 @@
+import { candidateTaskActionSchema, parseJsonBody } from "@/lib/validation";
 import { isValidZipBuffer } from "@/lib/validation";
 import { NextResponse } from "next/server";
 import { requireApprovedUser } from "@/lib/auth";
@@ -147,14 +148,10 @@ export async function POST(request: Request) {
       uploadedFile = maybeFile;
     }
   } else {
-    let body: { assignmentId?: string; action?: "start" | "complete" } = {};
-    try {
-      body = (await request.json()) as typeof body;
-    } catch {
-      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
-    }
-    assignmentId = body.assignmentId?.trim() || "";
-    action = body.action || "";
+    const parsed = await parseJsonBody(request, candidateTaskActionSchema);
+    if (parsed.error) return parsed.error;
+    assignmentId = parsed.data.assignmentId;
+    action = parsed.data.action;
   }
 
   if (!assignmentId || (action !== "start" && action !== "complete")) {

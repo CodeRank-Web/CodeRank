@@ -1,3 +1,4 @@
+import { adminQuestionPatchSchema, parseJsonBody } from "@/lib/validation";
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -17,26 +18,10 @@ export async function PATCH(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
-  const body = (await request.json()) as {
-    title?: string;
-    difficulty?: string;
-    statement?: string;
-    points?: number;
-    sample_input?: string;
-    sample_output?: string;
-    allowed_languages?: string[];
-    test_cases?: Array<{
-      stdin: string;
-      expected_stdout: string;
-      weight?: number;
-      is_hidden?: boolean;
-    }>;
-  };
-
-  const title = body.title?.trim();
-  if (!title) {
-    return NextResponse.json({ error: "Question title is required." }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request, adminQuestionPatchSchema);
+  if (parsed.error) return parsed.error;
+  const body = parsed.data;
+  const title = body.title;
 
   const difficulty = normalizeDifficulty(body.difficulty);
   const defaultPts = difficulty === "Easy" ? 5 : difficulty === "Hard" ? 15 : 10;

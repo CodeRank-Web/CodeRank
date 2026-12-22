@@ -1,3 +1,4 @@
+import { parseJsonBody, roomTokenSchema } from "@/lib/validation";
 import { NextResponse } from "next/server";
 import { AccessToken } from "livekit-server-sdk";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
@@ -20,12 +21,9 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: { programId?: string; roomKind?: "program" | "review"; roomSlug?: string } = {};
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    body = {};
-  }
+  const parsed = await parseJsonBody(request, roomTokenSchema);
+  if (parsed.error) return parsed.error;
+  const body = parsed.data;
 
   const isAdmin = isAdminRole(auth.profile.role);
   const admin = createAdminClient();

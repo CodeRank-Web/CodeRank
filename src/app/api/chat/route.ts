@@ -1,3 +1,4 @@
+import { chatMessageSchema, parseJsonBody } from "@/lib/validation";
 import { NextResponse } from "next/server";
 import { isAdminRole, requireApprovedUser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -128,12 +129,9 @@ export async function POST(request: Request) {
     );
   }
 
-  let payload: { programId?: string; body?: string } = {};
-  try {
-    payload = (await request.json()) as typeof payload;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request, chatMessageSchema);
+  if (parsed.error) return parsed.error;
+  const payload = parsed.data;
 
   const rawBody = typeof payload.body === "string" ? payload.body : "";
   const text = sanitizePlainText(rawBody, 2005);

@@ -1,3 +1,4 @@
+import { adminCandidatePatchSchema, parseJsonBody } from "@/lib/validation";
 import { NextResponse } from "next/server";
 import { isSuperAdminRole, requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -10,11 +11,9 @@ export async function PATCH(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
-  const body = (await request.json()) as {
-    status?: "pending" | "approved" | "rejected";
-    role?: "admin" | "candidate";
-    program_id?: string | null;
-  };
+  const parsed = await parseJsonBody(request, adminCandidatePatchSchema);
+  if (parsed.error) return parsed.error;
+  const body = parsed.data;
 
   const admin = createAdminClient();
   const { data: target, error: targetErr } = await admin

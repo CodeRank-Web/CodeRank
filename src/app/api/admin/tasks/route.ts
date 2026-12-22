@@ -1,3 +1,4 @@
+import { adminTaskCreateSchema, adminTaskPatchSchema, parseJsonBody } from "@/lib/validation";
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { calculateTaskPoints } from "@/lib/tasks";
@@ -201,11 +202,9 @@ export async function POST(request: Request) {
     expectedZipName?: string;
   } = {};
 
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request, adminTaskCreateSchema);
+  if (parsed.error) return parsed.error;
+  body = { ...parsed.data, points: parsed.data.points !== undefined ? Number(parsed.data.points) : undefined };
 
   const programId = body.programId?.trim() || "";
   const title = (body.title || "").trim();
@@ -323,18 +322,12 @@ export async function PATCH(request: Request) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
-  let body: {
-    action?: "extend_due" | "cancel_assignment" | "restore_assignment";
-    taskId?: string;
-    extendMinutes?: number;
-    assignmentId?: string;
-  } = {};
-
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request, adminTaskPatchSchema);
+  if (parsed.error) return parsed.error;
+  const body = {
+    ...parsed.data,
+    extendMinutes: parsed.data.extendMinutes !== undefined ? Number(parsed.data.extendMinutes) : undefined,
+  };
 
   const admin = createAdminClient();
 

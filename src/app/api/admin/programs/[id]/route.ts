@@ -1,3 +1,4 @@
+import { adminProgramPatchSchema, parseJsonBody } from "@/lib/validation";
 import { NextResponse } from "next/server";
 import { requireSuperAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -10,7 +11,9 @@ export async function PATCH(
   if (auth.error) return auth.error;
 
   const { id } = await context.params;
-  const body = (await request.json()) as { name?: string; description?: string };
+  const parsed = await parseJsonBody(request, adminProgramPatchSchema);
+  if (parsed.error) return parsed.error;
+  const body = parsed.data;
   const patch: Record<string, string> = {};
   if (body.name?.trim()) patch.name = body.name.trim();
   if (typeof body.description === "string") patch.description = body.description.trim();

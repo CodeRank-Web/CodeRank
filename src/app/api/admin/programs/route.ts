@@ -1,3 +1,4 @@
+import { adminProgramCreateSchema, parseJsonBody } from "@/lib/validation";
 import { NextResponse } from "next/server";
 import { requireAdmin, requireSuperAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -58,15 +59,10 @@ export async function POST(request: Request) {
   const auth = await requireSuperAdmin();
   if (auth.error) return auth.error;
 
-  const body = (await request.json()) as {
-    name?: string;
-    description?: string;
-  };
-
-  const name = body.name?.trim();
-  if (!name) {
-    return NextResponse.json({ error: "Program name is required." }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request, adminProgramCreateSchema);
+  if (parsed.error) return parsed.error;
+  const body = parsed.data;
+  const name = body.name;
 
   const admin = createAdminClient();
   const slug = slugify(name);

@@ -1,3 +1,4 @@
+import { adminBanCreateSchema, adminBanLiftSchema, parseJsonBody } from "@/lib/validation";
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { isBanActive, type UserBanRecord } from "@/lib/bans";
@@ -89,25 +90,12 @@ export async function POST(request: Request) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
-  let body: {
-    userId?: string;
-    reason?: string;
-    durationHours?: number | null;
-    expiresAt?: string | null;
-  } = {};
+  const parsed = await parseJsonBody(request, adminBanCreateSchema);
+  if (parsed.error) return parsed.error;
+  const body = parsed.data;
 
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
-  }
-
-  const userId = body.userId?.trim();
-  const reason = (body.reason || "").trim() || "Policy violation";
-
-  if (!userId) {
-    return NextResponse.json({ error: "userId is required." }, { status: 400 });
-  }
+  const userId = body.userId;
+  const reason = body.reason || "Policy violation";
   if (userId === auth.profile.id) {
     return NextResponse.json({ error: "You cannot ban your own account." }, { status: 400 });
   }
@@ -166,17 +154,9 @@ export async function PATCH(request: Request) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
 
-  let body: { userId?: string } = {};
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
-  }
-
-  const userId = body.userId?.trim();
-  if (!userId) {
-    return NextResponse.json({ error: "userId is required." }, { status: 400 });
-  }
+  const parsed = await parseJsonBody(request, adminBanLiftSchema);
+  if (parsed.error) return parsed.error;
+  const userId = parsed.data.userId;
 
   const admin = createAdminClient();
   const { error } = await admin

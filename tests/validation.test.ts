@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { isValidZipBuffer, parseJsonBody, questionRunSchema } from "@/lib/validation";
+import {
+  adminBanCreateSchema,
+  adminCandidatePatchSchema,
+  adminProgramCreateSchema,
+  candidateTaskActionSchema,
+  isValidZipBuffer,
+  parseJsonBody,
+  questionRunSchema,
+  roomTokenSchema,
+} from "@/lib/validation";
 
 describe("isValidZipBuffer", () => {
   it("accepts standard local file header and empty archive EOCD signatures", () => {
@@ -54,5 +63,23 @@ describe("parseJsonBody & questionRunSchema", () => {
       body: JSON.stringify({ questionId: "q1", code: "x=1", customInput: "a".repeat(16385) }),
     });
     expect((await parseJsonBody(hugeInput, questionRunSchema)).error?.status).toBe(400);
+  });
+});
+
+describe("admin & room Zod schemas", () => {
+  it("validates ban creation and candidate patch payloads", () => {
+    expect(adminBanCreateSchema.safeParse({ userId: "  u1  " }).success).toBe(true);
+    expect(adminBanCreateSchema.safeParse({ userId: "" }).success).toBe(false);
+    expect(adminCandidatePatchSchema.safeParse({ role: "superadmin" }).success).toBe(false);
+    expect(adminCandidatePatchSchema.safeParse({ status: "approved" }).success).toBe(true);
+  });
+
+  it("validates program creation, task actions, and room token options", () => {
+    expect(adminProgramCreateSchema.safeParse({ name: "  Cohort A  " }).success).toBe(true);
+    expect(adminProgramCreateSchema.safeParse({ name: "   " }).success).toBe(false);
+    expect(candidateTaskActionSchema.safeParse({ assignmentId: "a1", action: "start" }).success).toBe(true);
+    expect(candidateTaskActionSchema.safeParse({ assignmentId: "a1", action: "delete" }).success).toBe(false);
+    expect(roomTokenSchema.safeParse({ roomKind: "review", roomSlug: "abc" }).success).toBe(true);
+    expect(roomTokenSchema.safeParse({ roomKind: "invalid" }).success).toBe(false);
   });
 });

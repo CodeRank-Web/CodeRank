@@ -68,3 +68,145 @@ export async function parseJsonBody<T extends z.ZodTypeAny>(
 
   return { data: parsed.data };
 }
+
+export const adminBanCreateSchema = z.object({
+  userId: z
+    .string({ required_error: "userId is required.", invalid_type_error: "userId is required." })
+    .trim()
+    .min(1, "userId is required."),
+  reason: z.string().nullish().transform((v) => (v || "").trim()),
+  durationHours: z.number().finite().positive().nullable().optional(),
+  expiresAt: z.string().nullable().optional(),
+});
+
+export const adminBanLiftSchema = z.object({
+  userId: z
+    .string({ required_error: "userId is required.", invalid_type_error: "userId is required." })
+    .trim()
+    .min(1, "userId is required."),
+});
+
+export const adminCandidatePatchSchema = z.object({
+  status: z.enum(["pending", "approved", "rejected"]).optional(),
+  role: z.enum(["admin", "candidate"]).optional(),
+  program_id: z.string().nullable().optional(),
+});
+
+export const adminProgramCreateSchema = z.object({
+  name: z
+    .string({
+      required_error: "Program name is required.",
+      invalid_type_error: "Program name is required.",
+    })
+    .trim()
+    .min(1, "Program name is required."),
+  description: z.string().nullish().transform((v) => (v ?? "").trim()),
+});
+
+export const adminProgramPatchSchema = z.object({
+  name: z.string().optional(),
+  description: z.string().optional(),
+});
+
+const questionTestCaseSchema = z.object({
+  stdin: z.string(),
+  expected_stdout: z.string(),
+  weight: z.number().optional(),
+  is_hidden: z.boolean().optional(),
+});
+
+export const adminQuestionCreateSchema = z.object({
+  program_id: z.string().optional(),
+  title: z
+    .string({
+      required_error: "Title and problem statement are required.",
+      invalid_type_error: "Title and problem statement are required.",
+    })
+    .trim()
+    .min(1, "Title and problem statement are required."),
+  difficulty: z.enum(["Easy", "Medium", "Hard"]).optional(),
+  statement: z
+    .string({
+      required_error: "Title and problem statement are required.",
+      invalid_type_error: "Title and problem statement are required.",
+    })
+    .trim()
+    .min(1, "Title and problem statement are required."),
+  allowed_languages: z.array(z.string()).optional(),
+  points: z.number().finite().optional(),
+  sample_input: z.string().optional(),
+  sample_output: z.string().optional(),
+  test_cases: z.array(questionTestCaseSchema).optional(),
+});
+
+export const adminQuestionPatchSchema = z.object({
+  title: z
+    .string({
+      required_error: "Question title is required.",
+      invalid_type_error: "Question title is required.",
+    })
+    .trim()
+    .min(1, "Question title is required."),
+  difficulty: z.string().optional(),
+  statement: z.string().optional(),
+  points: z.number().finite().optional(),
+  sample_input: z.string().optional(),
+  sample_output: z.string().optional(),
+  allowed_languages: z.array(z.string()).optional(),
+  test_cases: z.array(questionTestCaseSchema).optional(),
+});
+
+export const adminSettingsPatchSchema = z.object({
+  supported_languages: z.array(z.string()).optional(),
+});
+
+export const adminTaskCreateSchema = z.object({
+  programId: z.string().optional().default(""),
+  title: z.string().optional().default(""),
+  description: z.string().optional().default(""),
+  points: z.union([z.number(), z.string()]).optional(),
+  startsAt: z.string().optional(),
+  dueAt: z.string().optional(),
+  assignScope: z.enum(["all", "selected"]).optional(),
+  candidateIds: z.array(z.string()).optional(),
+  requiresZip: z.boolean().optional(),
+  expectedZipName: z.string().optional(),
+});
+
+export const adminTaskPatchSchema = z.object({
+  action: z.enum(["extend_due", "cancel_assignment", "restore_assignment"]).optional(),
+  taskId: z.string().optional(),
+  extendMinutes: z.union([z.number(), z.string()]).optional(),
+  assignmentId: z.string().optional(),
+});
+
+export const adminUserRemoveSchema = z.object({
+  userId: z
+    .string({ required_error: "userId is required.", invalid_type_error: "userId is required." })
+    .trim()
+    .min(1, "userId is required."),
+});
+
+export const candidateTaskActionSchema = z.object({
+  assignmentId: z
+    .string({
+      required_error: "assignmentId and valid action are required.",
+      invalid_type_error: "assignmentId and valid action are required.",
+    })
+    .trim()
+    .min(1, "assignmentId and valid action are required."),
+  action: z.enum(["start", "complete"], {
+    errorMap: () => ({ message: "assignmentId and valid action are required." }),
+  }),
+});
+
+export const chatMessageSchema = z.object({
+  programId: z.string().nullish(),
+  body: z.string().nullish(),
+});
+
+export const roomTokenSchema = z.object({
+  programId: z.string().optional(),
+  roomKind: z.enum(["program", "review"]).optional(),
+  roomSlug: z.string().optional(),
+});
