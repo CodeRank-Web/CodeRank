@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAdminRole, requireApprovedUser } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { isBanActive, type UserBanRecord } from "@/lib/bans";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -14,11 +14,8 @@ interface ProfileRow {
 }
 
 export async function GET() {
-  const auth = await requireApprovedUser();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
-  if (!isAdminRole(auth.profile.role)) {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  }
 
   const admin = createAdminClient();
   const [{ data: profiles, error: pErr }, { data: bans, error: bErr }] = await Promise.all([
@@ -89,11 +86,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApprovedUser();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
-  if (!isAdminRole(auth.profile.role)) {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  }
 
   let body: {
     userId?: string;
@@ -169,11 +163,8 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireApprovedUser();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
-  if (!isAdminRole(auth.profile.role)) {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  }
 
   let body: { userId?: string } = {};
   try {

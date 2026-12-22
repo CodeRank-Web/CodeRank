@@ -26,10 +26,53 @@ export function deriveRankTitle(totalPoints: number, completedItems: number): st
   return "Beginner";
 }
 
-export async function computeUnifiedLeaderboard(programId?: string | null): Promise<{
+type LeaderboardResult = {
   ranked: CandidatePointSummary[];
   pointsByUserId: Map<string, CandidatePointSummary>;
-}> {
+};
+
+const LEADERBOARD_CACHE_TTL_MS = 5_000;
+const leaderboardCache = new Map<string, { expiresAt: number; value: LeaderboardResult }>();
+const leaderboardInflight = new Map<string, Promise<LeaderboardResult>>();
+
+export function invalidateLeaderboardCache(): void {
+  leaderboardCache.clear();
+}
+
+export async function computeUnifiedLeaderboard(
+  programId?: string | null
+): Promise<LeaderboardResult> {
+  const cacheKey = programId?.trim() || "__all__";
+  const now = Date.now();
+  const cached = leaderboardCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+
+  const inflight = leaderboardInflight.get(cacheKey);
+  if (inflight) {
+    return inflight;
+  }
+
+  const promise = _computeUnifiedLeaderboardUncached(programId)
+    .then((value) => {
+      leaderboardCache.set(cacheKey, {
+        expiresAt: Date.now() + LEADERBOARD_CACHE_TTL_MS,
+        value,
+      });
+      return value;
+    })
+    .finally(() => {
+      leaderboardInflight.delete(cacheKey);
+    });
+
+  leaderboardInflight.set(cacheKey, promise);
+  return promise;
+}
+
+async function _computeUnifiedLeaderboardUncached(
+  programId?: string | null
+): Promise<LeaderboardResult> {
   const admin = createAdminClient();
   const targetProgramId = programId?.trim() || "";
 
@@ -190,6 +233,7 @@ export async function computeUnifiedLeaderboard(programId?: string | null): Prom
   return { ranked, pointsByUserId };
 }
 export async function syncCandidateProfilePoints(candidateId: string): Promise<{
+  invalidateLeaderboardCache();
   totalPoints: number;
   rankTitle: string;
 } | null> {

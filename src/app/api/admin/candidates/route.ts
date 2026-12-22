@@ -10,7 +10,10 @@ export async function GET(request: Request) {
   const programId = new URL(request.url).searchParams.get("programId");
   const admin = createAdminClient();
   const [{ data, error }, { data: programs }, { pointsByUserId }] = await Promise.all([
-    admin.from("profiles").select("*").order("created_at", { ascending: false }),
+    admin
+      .from("profiles")
+      .select("id, full_name, email, avatar_url, role, status, program_id, rank_title, points, created_at, updated_at")
+      .order("created_at", { ascending: false }),
     admin.from("programs").select("id, name, slug"),
     computeUnifiedLeaderboard(programId),
   ]);

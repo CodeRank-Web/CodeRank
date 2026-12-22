@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAdminRole, requireApprovedUser } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { calculateTaskPoints } from "@/lib/tasks";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -53,11 +53,8 @@ interface AssignmentRow {
 }
 
 export async function GET(request: Request) {
-  const auth = await requireApprovedUser();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
-  if (!isAdminRole(auth.profile.role)) {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  }
 
   const { searchParams } = new URL(request.url);
   const programIdFilter = searchParams.get("programId")?.trim() || "";
@@ -188,11 +185,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApprovedUser();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
-  if (!isAdminRole(auth.profile.role)) {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  }
 
   let body: {
     programId?: string;
@@ -326,11 +320,8 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const auth = await requireApprovedUser();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
-  if (!isAdminRole(auth.profile.role)) {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  }
 
   let body: {
     action?: "extend_due" | "cancel_assignment" | "restore_assignment";
@@ -386,11 +377,8 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const auth = await requireApprovedUser();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
-  if (!isAdminRole(auth.profile.role)) {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  }
 
   const { searchParams } = new URL(request.url);
   const taskId = searchParams.get("taskId")?.trim() || "";
