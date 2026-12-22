@@ -68,6 +68,7 @@ export default function AdminCodeSubmissionsPanel({
     const cached = getCachedJson<{ submissions?: CodeSubmissionItem[] }>(endpoint, 120_000);
     return !cached;
   });
+  const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -75,46 +76,50 @@ export default function AdminCodeSubmissionsPanel({
   }, [defaultProgramId]);
 
   const silentNextRef = useRef(false);
-  const loadSubmissions = useCallback(async () => {
-    const isSilent = silentNextRef.current;
-    silentNextRef.current = false;
+  const loadSubmissions = useCallback(
+    async (opts?: { force?: boolean; silent?: boolean }) => {
+      const isForce = Boolean(opts?.force);
+      const isSilent = isForce ? false : Boolean(opts?.silent) || silentNextRef.current;
+      silentNextRef.current = false;
 
-    const cached = getCachedJson<{
-      programs?: ProgramOption[];
-      submissions?: CodeSubmissionItem[];
-    }>(endpoint, 120_000);
-    if (cached && !isSilent) {
-      setPrograms(cached.programs || []);
-      setSubmissions(cached.submissions || []);
-      setLoading(false);
-    } else if (!isSilent) {
-      setLoading(true);
-    }
-
-    setErrorMsg(null);
-    try {
-      const data = await fetchAndCacheJson<{
+      const cached = getCachedJson<{
         programs?: ProgramOption[];
         submissions?: CodeSubmissionItem[];
-      }>(endpoint, {
-        force: isSilent,
-        freshMs: 12_000,
-      });
-      setPrograms(data.programs || []);
-      setSubmissions(data.submissions || []);
-    } catch (err) {
-      if (!cached) {
-        setErrorMsg(
-          err instanceof Error ? err.message : "Network error while loading submissions."
-        );
+      }>(endpoint, 120_000);
+      if (cached && !isSilent && !isForce) {
+        setPrograms(cached.programs || []);
+        setSubmissions(cached.submissions || []);
+        setLoading(false);
+      } else if (!isSilent && !isForce) {
+        setLoading(true);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [endpoint]);
+
+      setErrorMsg(null);
+      try {
+        const data = await fetchAndCacheJson<{
+          programs?: ProgramOption[];
+          submissions?: CodeSubmissionItem[];
+        }>(endpoint, {
+          force: isForce || isSilent,
+          freshMs: 12_000,
+        });
+        setPrograms(data.programs || []);
+        setSubmissions(data.submissions || []);
+      } catch (err) {
+        if (!cached || isForce) {
+          setErrorMsg(
+            err instanceof Error ? err.message : "Network error while loading submissions."
+          );
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [endpoint]
+  );
 
   useEffect(() => {
-    loadSubmissions();
+    void loadSubmissions();
   }, [loadSubmissions]);
 
   useEffect(() => {
@@ -122,7 +127,7 @@ export default function AdminCodeSubmissionsPanel({
       const scopes = (e as CustomEvent<{ scopes?: string[] }>).detail?.scopes;
       if (!scopes || scopes.includes("submissions")) {
         silentNextRef.current = true;
-        void loadSubmissions();
+        void loadSubmissions({ silent: true });
       }
     };
     window.addEventListener("coderank:refresh", onRefresh);
@@ -203,6 +208,18 @@ export default function AdminCodeSubmissionsPanel({
     },
     [expandedId, detailsById, fetchSubmissionDetail]
   );
+
+  const handleManualRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        loadSubmissions({ force: true }),
+        expandedId ? fetchSubmissionDetail(expandedId, true) : Promise.resolve(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadSubmissions, expandedId, fetchSubmissionDetail]);
 
   async function handleCopyCode(id: string, code: string) {
     try {
@@ -301,8 +318,13 @@ export default function AdminCodeSubmissionsPanel({
           />
         </div>
 
-        <button className="btn secondary small" onClick={loadSubmissions} disabled={loading}>
-          {loading ? "Refreshing..." : "Refresh"}
+        <button
+          type="button"
+          className="btn secondary small"
+          onClick={() => void handleManualRefresh()}
+          disabled={loading || refreshing}
+        >
+          {loading || refreshing ? "Refreshing..." : "Refresh"}
         </button>
       </div>
 
