@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, type FormEvent, useRef } from "react";
+import ConfirmModal from "@/components/ConfirmModal";
 import { fetchAndCacheJson, getCachedJson } from "@/lib/clientCache";
 
 interface ActiveBan {
@@ -63,6 +64,7 @@ export default function BanManagementPanel() {
     return cached?.currentUserRole ?? "";
   });
   const [search, setSearch] = useState("");
+  const [removeTarget, setRemoveTarget] = useState<ManagedUser | null>(null);
   const [loading, setLoading] = useState<boolean>(() => {
     const cached = getCachedJson<BanManagementPayload>(BANS_ENDPOINT, 120_000);
     return !cached;
@@ -196,12 +198,13 @@ export default function BanManagementPanel() {
     }
   }
 
-  async function handleRemove(user: ManagedUser) {
+  function handleRemove(user: ManagedUser) {
+    setRemoveTarget(user);
+  }
+
+  async function confirmRemove(user: ManagedUser) {
+    setRemoveTarget(null);
     const label = user.full_name || user.email || user.id;
-    const confirmed = window.confirm(
-      `Permanently REMOVE ${label}? This deletes their profile and login account and cannot be undone.`
-    );
-    if (!confirmed) return;
 
     setBusyKey(`remove-${user.id}`);
     setErrorMsg(null);
@@ -540,6 +543,28 @@ export default function BanManagementPanel() {
           </div>
         )}
       </div>
+      <ConfirmModal
+        open={Boolean(removeTarget)}
+        title="Permanently remove user?"
+        message={
+          removeTarget ? (
+            <>
+              Permanently remove{" "}
+              <strong>{removeTarget.full_name || removeTarget.email || removeTarget.id}</strong>?
+              This deletes their profile and login account and cannot be undone.
+            </>
+          ) : null
+        }
+        confirmLabel="Remove Permanently"
+        danger
+        busy={Boolean(removeTarget && busyKey === `remove-${removeTarget.id}`)}
+        onCancel={() => setRemoveTarget(null)}
+        onConfirm={() => {
+          if (removeTarget) {
+            void confirmRemove(removeTarget);
+          }
+        }}
+      />
     </div>
   );
 }

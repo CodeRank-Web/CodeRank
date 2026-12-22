@@ -1,6 +1,7 @@
 "use client";
 
 import { createClient } from "@/lib/supabase/client";
+import ConfirmModal from "@/components/ConfirmModal";
 import { fetchAndCacheJson, getCachedJson, setCachedJson } from "@/lib/clientCache";
 
 import { useEffect, useState, useCallback, useRef } from "react";
@@ -139,6 +140,7 @@ export default function AdminConsole({
   initialData?: AdminInitialData;
 }) {
   const [tab, setTab] = useState<AdminTab>("overview");
+  const [deleteProgramTarget, setDeleteProgramTarget] = useState<{ id: string; name: string } | null>(null);
   const [visitedTabs, setVisitedTabs] = useState<Partial<Record<AdminTab, boolean>>>({
     overview: true,
   });
@@ -615,14 +617,12 @@ export default function AdminConsole({
     }
   }
 
-  async function handleDeleteProgram(id: string, name: string) {
-    if (
-      !window.confirm(
-        `Delete program "${name}"? All tasks, questions, and submissions inside this program will be permanently deleted.`
-      )
-    ) {
-      return;
-    }
+  function handleDeleteProgram(id: string, name: string) {
+    setDeleteProgramTarget({ id, name });
+  }
+
+  async function confirmDeleteProgram(id: string, name: string) {
+    setDeleteProgramTarget(null);
     const actionKey = `del-prog:${id}`;
     if (busyAction === actionKey) return;
     setBusyAction(actionKey);
@@ -1855,6 +1855,27 @@ export default function AdminConsole({
         />
       )}
 
+      <ConfirmModal
+        open={Boolean(deleteProgramTarget)}
+        title="Delete program?"
+        message={
+          deleteProgramTarget ? (
+            <>
+              Delete program <strong>{deleteProgramTarget.name}</strong>? All tasks, questions, and
+              submissions inside this program will be permanently deleted.
+            </>
+          ) : null
+        }
+        confirmLabel="Delete Program"
+        danger
+        busy={Boolean(deleteProgramTarget && busyAction === `del-prog:${deleteProgramTarget.id}`)}
+        onCancel={() => setDeleteProgramTarget(null)}
+        onConfirm={() => {
+          if (deleteProgramTarget) {
+            void confirmDeleteProgram(deleteProgramTarget.id, deleteProgramTarget.name);
+          }
+        }}
+      />
     </div>
   );
 }

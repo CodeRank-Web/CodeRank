@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef, type FormEvent } from "react";
+import ConfirmModal from "@/components/ConfirmModal";
 import { fetchAndCacheJson, getCachedJson } from "@/lib/clientCache";
 
 interface ProgramOption {
@@ -89,6 +90,7 @@ export default function AdminTaskManagerPanel({
     return !cached;
   });
   const [submitting, setSubmitting] = useState(false);
+  const [deleteTaskTarget, setDeleteTaskTarget] = useState<ManagedTask | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -250,8 +252,12 @@ export default function AdminTaskManagerPanel({
     }
   }
 
-  async function handleDeleteTask(task: ManagedTask) {
-    if (!window.confirm(`Delete task "${task.title}" and all its candidate allocations?`)) return;
+  function handleDeleteTask(task: ManagedTask) {
+    setDeleteTaskTarget(task);
+  }
+
+  async function confirmDeleteTask(task: ManagedTask) {
+    setDeleteTaskTarget(null);
     setBusyId(`del-${task.id}`);
     setErrorMsg(null);
     setNoticeMsg(null);
@@ -756,6 +762,27 @@ export default function AdminTaskManagerPanel({
           </div>
         )}
       </div>
+      <ConfirmModal
+        open={Boolean(deleteTaskTarget)}
+        title="Delete task?"
+        message={
+          deleteTaskTarget ? (
+            <>
+              Delete task <strong>{deleteTaskTarget.title}</strong> and all of its candidate
+              allocations? This action cannot be undone.
+            </>
+          ) : null
+        }
+        confirmLabel="Delete Task"
+        danger
+        busy={Boolean(deleteTaskTarget && busyId === `del-${deleteTaskTarget.id}`)}
+        onCancel={() => setDeleteTaskTarget(null)}
+        onConfirm={() => {
+          if (deleteTaskTarget) {
+            void confirmDeleteTask(deleteTaskTarget);
+          }
+        }}
+      />
     </div>
   );
 }
