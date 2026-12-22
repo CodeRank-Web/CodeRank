@@ -8,6 +8,13 @@ interface ProgramOption {
   name: string;
 }
 
+interface SubmissionDetail {
+  code: string;
+  stdout: string;
+  stderr: string;
+  summary: string;
+}
+
 interface CodeSubmissionItem {
   id: string;
   questionId: string;
@@ -53,6 +60,8 @@ export default function AdminCodeSubmissionsPanel({
   const [verdictFilter, setVerdictFilter] = useState<"all" | "correct" | "incorrect">("all");
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [detailsById, setDetailsById] = useState<Record<string, SubmissionDetail>>({});
+  const [detailErrors, setDetailErrors] = useState<Record<string, string>>({});
   const [loadingDetailId, setLoadingDetailId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(() => {
@@ -120,53 +129,80 @@ export default function AdminCodeSubmissionsPanel({
     return () => window.removeEventListener("coderank:refresh", onRefresh);
   }, [loadSubmissions]);
 
-  const handleToggleExpand = useCallback(async (item: CodeSubmissionItem) => {
-    if (expandedId === item.id) {
-      setExpandedId(null);
-      return;
-    }
-    setExpandedId(item.id);
-
-    if (item.detailsLoaded || item.code) return;
-
-    const detailUrl = `/api/admin/code-submissions?id=${encodeURIComponent(item.id)}`;
-    const cachedDetail = getCachedJson<{
-      detail?: { code: string; stdout: string; stderr: string; summary: string };
-    }>(detailUrl, 300_000);
-
-    if (cachedDetail?.detail) {
-      const d = cachedDetail.detail;
-      setSubmissions((prev) =>
-        prev.map((row) =>
-          row.id === item.id
-            ? { ...row, code: d.code, stdout: d.stdout, stderr: d.stderr, summary: d.summary, detailsLoaded: true }
-            : row
-        )
-      );
-      return;
-    }
-
-    setLoadingDetailId(item.id);
-    try {
-      const res = await fetchAndCacheJson<{
-        detail?: { code: string; stdout: string; stderr: string; summary: string };
-      }>(detailUrl, { freshMs: 300_000 });
-      if (res.detail) {
-        const d = res.detail;
-        setSubmissions((prev) =>
-          prev.map((row) =>
-            row.id === item.id
-              ? { ...row, code: d.code, stdout: d.stdout, stderr: d.stderr, summary: d.summary, detailsLoaded: true }
-              : row
-          )
-        );
+  const fetchSubmissionDetail = useCallback(async (id: string, force = false) => {
+    const detailUrl = `/api/admin/code-submissions?id=${encodeURIComponent(id)}`;
+    if (!force) {
+      const cachedDetail = getCachedJson<{ detail?: SubmissionDetail }>(detailUrl, 300_000);
+      const cached = cachedDetail?.detail;
+      if (cached) {
+        setDetailsById((prev) => ({
+          ...prev,
+          [id]: {
+            code: cached.code || "",
+            stdout: cached.stdout || "",
+            stderr: cached.stderr || "",
+            summary: cached.summary || "",
+          },
+        }));
+        setDetailErrors((prev) => {
+          if (!prev[id]) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        return;
       }
-    } catch {
-      // Keep row expanded even if detail fetch fails
-    } finally {
-      setLoadingDetailId((prev) => (prev === item.id ? null : prev));
     }
-  }, [expandedId]);
+
+    setLoadingDetailId(id);
+    setDetailErrors((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+
+    try {
+      const res = await fetchAndCacheJson<{ detail?: SubmissionDetail }>(detailUrl, {
+        force,
+        freshMs: 300_000,
+      });
+      if (!res.detail) {
+        throw new Error("Submission details were empty.");
+      }
+      const d = res.detail;
+      setDetailsById((prev) => ({
+        ...prev,
+        [id]: {
+          code: d.code || "",
+          stdout: d.stdout || "",
+          stderr: d.stderr || "",
+          summary: d.summary || "",
+        },
+      }));
+    } catch (err) {
+      setDetailErrors((prev) => ({
+        ...prev,
+        [id]: err instanceof Error ? err.message : "Could not load submitted code.",
+      }));
+    } finally {
+      setLoadingDetailId((prev) => (prev === id ? null : prev));
+    }
+  }, []);
+
+  const handleToggleExpand = useCallback(
+    async (item: CodeSubmissionItem) => {
+      if (expandedId === item.id) {
+        setExpandedId(null);
+        return;
+      }
+      setExpandedId(item.id);
+
+      if (detailsById[item.id] || item.detailsLoaded || item.code) return;
+      await fetchSubmissionDetail(item.id);
+    },
+    [expandedId, detailsById, fetchSubmissionDetail]
+  );
 
   async function handleCopyCode(id: string, code: string) {
     try {
@@ -312,6 +348,14 @@ export default function AdminCodeSubmissionsPanel({
           <div style={{ display: "grid", gap: 10 }}>
             {filtered.map((s) => {
               const isOpen = expandedId === s.id;
+              const detail = detailsById[s.id];
+              const hasDetail = Boolean(detail || s.detailsLoaded || s.code);
+              const codeText = detail ? detail.code : s.code;
+              const stdoutText = detail ? detail.stdout : s.stdout;
+              const stderrText = detail ? detail.stderr : s.stderr;
+              const summaryText = detail ? detail.summary : s.summary;
+              const detailError = detailErrors[s.id];
+              const isDetailLoading = loadingDetailId === s.id && !hasDetail;
               return (
                 <div
                   key={s.id}
@@ -403,90 +447,118 @@ export default function AdminCodeSubmissionsPanel({
                         gap: 12,
                       }}
                     >
-                      {loadingDetailId === s.id && !s.detailsLoaded && (
+                      {isDetailLoading ? (
                         <div className="muted" style={{ fontSize: 12 }}>
                           Loading submitted code &amp; output...
                         </div>
-                      )}
-                      {s.summary && (
-                        <div
-                          style={{
-                            padding: "8px 12px",
-                            borderRadius: 8,
-                            background: "#0c1425",
-                            border: "1px solid var(--line)",
-                            fontSize: 12,
-                            color: "#cbd5e1",
-                          }}
-                        >
-                          {s.summary}
-                        </div>
-                      )}
-
-                      {/* Submitted Source Code */}
-                      <div>
+                      ) : detailError && !hasDetail ? (
                         <div
                           style={{
                             display: "flex",
                             justifyContent: "space-between",
                             alignItems: "center",
-                            marginBottom: 6,
+                            gap: 10,
+                            padding: "10px 12px",
+                            borderRadius: 8,
+                            background: "rgba(244, 63, 94, 0.12)",
+                            border: "1px solid rgba(244, 63, 94, 0.35)",
+                            color: "#fda4af",
+                            fontSize: 12,
                           }}
                         >
-                          <strong style={{ fontSize: 12, color: "#94a3b8" }}>
-                            Submitted Source Code ({s.language})
-                          </strong>
+                          <span>{detailError}</span>
                           <button
                             type="button"
                             className="btn secondary small"
-                            onClick={() => handleCopyCode(s.id, s.code)}
+                            onClick={() => void fetchSubmissionDetail(s.id, true)}
                           >
-                            {copiedId === s.id ? "Copied!" : "Copy Code"}
+                            Retry
                           </button>
                         </div>
-                        <pre
-                          style={{
-                            margin: 0,
-                            padding: 12,
-                            borderRadius: 8,
-                            background: "#080d18",
-                            border: "1px solid var(--line)",
-                            color: "#e6edf7",
-                            fontSize: 12,
-                            overflowX: "auto",
-                            whiteSpace: "pre-wrap",
-                            fontFamily:
-                              "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                          }}
-                        >
-                          {s.code}
-                        </pre>
-                      </div>
+                      ) : (
+                        <>
+                          {summaryText && (
+                            <div
+                              style={{
+                                padding: "8px 12px",
+                                borderRadius: 8,
+                                background: "#0c1425",
+                                border: "1px solid var(--line)",
+                                fontSize: 12,
+                                color: "#cbd5e1",
+                              }}
+                            >
+                              {summaryText}
+                            </div>
+                          )}
 
-                      {/* Candidate Code Output */}
-                      <div
-                        style={{
-                          padding: 10,
-                          borderRadius: 8,
-                          background: "#080d18",
-                          border: "1px solid var(--line)",
-                          fontSize: 12,
-                        }}
-                      >
-                        <strong style={{ color: "#94a3b8", display: "block", marginBottom: 4 }}>
-                          Captured Program Output (Visible Cases)
-                        </strong>
-                        <pre style={{ margin: 0, whiteSpace: "pre-wrap", color: "#e6edf7" }}>
-                          {s.stdout || "(no stdout)"}
-                        </pre>
-                        {s.stderr && (
-                          <pre
-                            style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "#fda4af" }}
+                          {/* Submitted Source Code */}
+                          <div>
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                marginBottom: 6,
+                              }}
+                            >
+                              <strong style={{ fontSize: 12, color: "#94a3b8" }}>
+                                Submitted Source Code ({s.language})
+                              </strong>
+                              <button
+                                type="button"
+                                className="btn secondary small"
+                                disabled={!codeText}
+                                onClick={() => handleCopyCode(s.id, codeText)}
+                              >
+                                {copiedId === s.id ? "Copied!" : "Copy Code"}
+                              </button>
+                            </div>
+                            <pre
+                              style={{
+                                margin: 0,
+                                padding: 12,
+                                borderRadius: 8,
+                                background: "#080d18",
+                                border: "1px solid var(--line)",
+                                color: codeText ? "#e6edf7" : "#94a3b8",
+                                fontSize: 12,
+                                overflowX: "auto",
+                                whiteSpace: "pre-wrap",
+                                fontFamily:
+                                  "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                              }}
+                            >
+                              {codeText || "(no source code recorded)"}
+                            </pre>
+                          </div>
+
+                          {/* Candidate Code Output */}
+                          <div
+                            style={{
+                              padding: 10,
+                              borderRadius: 8,
+                              background: "#080d18",
+                              border: "1px solid var(--line)",
+                              fontSize: 12,
+                            }}
                           >
-                            {s.stderr}
-                          </pre>
-                        )}
-                      </div>
+                            <strong style={{ color: "#94a3b8", display: "block", marginBottom: 4 }}>
+                              Captured Program Output (Visible Cases)
+                            </strong>
+                            <pre style={{ margin: 0, whiteSpace: "pre-wrap", color: "#e6edf7" }}>
+                              {stdoutText || "(no stdout)"}
+                            </pre>
+                            {stderrText && (
+                              <pre
+                                style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", color: "#fda4af" }}
+                              >
+                                {stderrText}
+                              </pre>
+                            )}
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
