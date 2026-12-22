@@ -1,3 +1,4 @@
+import { parseJsonBody, questionRunSchema } from "@/lib/validation";
 import { syncCandidateProfilePoints } from "@/lib/points";
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
@@ -83,43 +84,14 @@ export async function POST(request: Request) {
   const auth = await requireApprovedUser();
   if (auth.error) return auth.error;
 
-  let body: {
-    questionId?: string;
-    language?: string;
-    code?: string;
-    mode?: "run" | "submit";
-    customInput?: string;
-  } = {};
+  const parsed = await parseJsonBody(request, questionRunSchema);
+  if (parsed.error) return parsed.error;
 
-  try {
-    body = (await request.json()) as typeof body;
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
-  }
-
-  const questionId = body.questionId?.trim() || "";
-  const language = normalizeLanguageId(body.language || "javascript");
-  const code = body.code || "";
-  const mode = body.mode === "submit" ? "submit" : "run";
-
-  if (!questionId) {
-    return NextResponse.json({ error: "questionId is required." }, { status: 400 });
-  }
-  if (!code.trim()) {
-    return NextResponse.json({ error: "Write some code before running." }, { status: 400 });
-  }
-  if (code.length > 65536) {
-    return NextResponse.json(
-      { error: "Code exceeds the 64 KB size limit." },
-      { status: 400 }
-    );
-  }
-  if (typeof body.customInput === "string" && body.customInput.length > 16384) {
-    return NextResponse.json(
-      { error: "Custom input exceeds the 16 KB size limit." },
-      { status: 400 }
-    );
-  }
+  const body = parsed.data;
+  const questionId = body.questionId;
+  const language = normalizeLanguageId(body.language);
+  const code = body.code;
+  const mode = body.mode;
 
   // Per-user cooldown rate limit (4s for run, 8s for submit)
   const cooldownMs = mode === "submit" ? 8000 : 4000;
