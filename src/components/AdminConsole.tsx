@@ -1646,7 +1646,7 @@ export default function AdminConsole({
                 <div>
                   <div className="eyebrow">CONFIGURATION</div>
                   <h1>Settings</h1>
-                  <p className="sub">Rules persisted in PostgreSQL governing judging and automatic rank promotions.</p>
+                  <p className="sub">Configure active languages for isolated sandbox judging.</p>
                 </div>
               </div>
 
@@ -1674,51 +1674,29 @@ export default function AdminConsole({
                     </label>
                   ))}
                 </div>
+                              <div className="actions" style={{ marginTop: 18 }}>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={handleSaveSettings}
+                    disabled={busyAction === "save-settings"}
+                  >
+                    {busyAction === "save-settings" ? "Saving..." : "Save settings"}
+                  </button>
+                </div>
               </div>
 
               <div className="panel">
-                <h3>Automatic ranking &amp; evaluation policy</h3>
-                <div className="form-grid">
-                  <div className="field">
-                    <label>Promotion threshold (%)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={settings.promotion_threshold}
-                      onChange={(e) =>
-                        setSettings({ ...settings, promotion_threshold: Number(e.target.value) })
-                      }
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Minimum completed tasks</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={settings.min_completed_assessments}
-                      onChange={(e) =>
-                        setSettings({ ...settings, min_completed_assessments: Number(e.target.value) })
-                      }
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Evaluation mode</label>
-                    <select
-                      value="tests_only"
-                      onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          evaluation_mode: e.target.value as "tests_only" | "tests_and_ai",
-                        })
-                      }
-                    >
-                      <option value="tests_only">Test cases only (100%)</option>
-                    </select>
-                  </div>
-                </div>
-                <div style={{ marginTop: 14 }}>
-                  <button className="btn" onClick={handleSaveSettings} type="button" disabled={busyAction === "save-settings"}>{busyAction === "save-settings" ? "Saving..." : "Save policy"}</button>
+                <h3>Active judging &amp; rank ladder</h3>
+                <p className="hint" style={{ marginTop: 4 }}>
+                  Submissions are graded 100% by test cases (Easy = 5 pts, Medium = 10 pts, Hard = 15 pts; practice re-solves = 0 pts). Ranks promote automatically from total points and completed items:
+                </p>
+                <div className="actions" style={{ marginTop: 10, flexWrap: "wrap", gap: 8 }}>
+                  <span className="pill">Beginner · 0+ pts</span>
+                  <span className="pill">Apprentice · 40+ pts &amp; 2+ items</span>
+                  <span className="pill">Specialist · 100+ pts &amp; 5+ items</span>
+                  <span className="pill">Expert · 200+ pts &amp; 10+ items</span>
+                  <span className="pill">Grandmaster · 300+ pts &amp; 15+ items</span>
                 </div>
               </div>
             </section>

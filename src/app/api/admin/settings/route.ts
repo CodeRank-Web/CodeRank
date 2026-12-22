@@ -23,9 +23,6 @@ export async function PATCH(request: Request) {
 
   const body = (await request.json()) as {
     supported_languages?: string[];
-    promotion_threshold?: number;
-    min_completed_assessments?: number;
-    evaluation_mode?: "tests_only";
   };
 
   const admin = createAdminClient();
@@ -36,8 +33,6 @@ export async function PATCH(request: Request) {
         body.supported_languages && body.supported_languages.length > 0
           ? body.supported_languages
           : ["C", "C++", "Python", "Java"],
-      promotion_threshold: Math.max(1, Math.min(100, Number(body.promotion_threshold) || 75)),
-      min_completed_assessments: Math.max(1, Number(body.min_completed_assessments) || 2),
       evaluation_mode: "tests_only",
       updated_at: new Date().toISOString(),
     })
@@ -46,5 +41,5 @@ export async function PATCH(request: Request) {
     .single();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ settings: data });
+  return NextResponse.json({ settings: { ...data, evaluation_mode: "tests_only" } });
 }
