@@ -479,7 +479,7 @@ tr:last-child td {
 .field input,
 .field select,
 .field textarea {
-  background: #0c1425;
+  background: #0d1511;
   color: var(--text);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -807,7 +807,7 @@ pre.code-block {
   padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #0c1425;
+  background: #0d1511;
   font-size: 12px;
   cursor: pointer;
 }
@@ -818,7 +818,7 @@ pre.code-block {
   overflow-x: auto;
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);
-  background: #0e1628;
+  background: #09100d;
 }
 
 .mobile-nav button {
@@ -832,7 +832,7 @@ pre.code-block {
 }
 
 .mobile-nav button.active {
-  background: #1b2944;
+  background: #13201a;
   color: #fff;
   border-color: var(--blue);
 }

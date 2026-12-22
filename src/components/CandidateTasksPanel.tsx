@@ -236,7 +236,7 @@ export default function CandidateTasksPanel() {
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortBy)}
               style={{
-                background: "#080d18",
+                background: "#080e0b",
                 color: "var(--text)",
                 border: "1px solid var(--line)",
                 borderRadius: 8,
@@ -253,7 +253,7 @@ export default function CandidateTasksPanel() {
               value={sortOrder}
               onChange={(e) => setSortOrder(e.target.value as SortOrder)}
               style={{
-                background: "#080d18",
+                background: "#080e0b",
                 color: "var(--text)",
                 border: "1px solid var(--line)",
                 borderRadius: 8,
@@ -274,7 +274,7 @@ export default function CandidateTasksPanel() {
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
               style={{
-                background: "#080d18",
+                background: "#080e0b",
                 color: "var(--text)",
                 border: "1px solid var(--line)",
                 borderRadius: 8,
@@ -324,7 +324,7 @@ export default function CandidateTasksPanel() {
                   style={{
                     padding: 16,
                     borderRadius: 12,
-                    background: "#080d18",
+                    background: "#080e0b",
                     border: isOverdueLive
                       ? "1px solid rgba(244, 63, 94, 0.45)"
                       : isUrgent

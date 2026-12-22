@@ -90,7 +90,7 @@ const ChatBubble = memo(function ChatBubble({
         borderRadius: 12,
         opacity: msg.optimistic ? 0.68 : 1,
         transition: "opacity 120ms ease",
-        background: isMine ? "rgba(59, 130, 246, 0.18)" : "#0f172a",
+        background: isMine ? "rgba(59, 130, 246, 0.18)" : "#0d1511",
         border: isMine
           ? "1px solid rgba(59, 130, 246, 0.4)"
           : "1px solid rgba(148, 163, 184, 0.2)",
@@ -636,7 +636,7 @@ export default function ProgramChatPanel({
                 setSelectedProgramId(e.target.value);
               }}
               style={{
-                background: "#080d18",
+                background: "#080e0b",
                 color: "var(--text)",
                 border: "1px solid var(--line)",
                 borderRadius: 8,
@@ -699,7 +699,7 @@ export default function ProgramChatPanel({
           overflowY: "auto",
           padding: 14,
           borderRadius: 12,
-          background: "#080d18",
+          background: "#080e0b",
           border: "1px solid var(--line)",
           display: "flex",
           flexDirection: "column",
@@ -775,7 +775,7 @@ export default function ProgramChatPanel({
             resize: "vertical",
             minHeight: 46,
             maxHeight: 160,
-            background: "#080d18",
+            background: "#080e0b",
             color: "var(--text)",
             border: "1px solid var(--line)",
             borderRadius: 10,

@@ -389,7 +389,7 @@ export default function AdminTaskManagerPanel({
               placeholder="Detailed requirements, deliverables, and submission notes..."
               style={{
                 width: "100%",
-                background: "#080d18",
+                background: "#080e0b",
                 color: "var(--text)",
                 border: "1px solid var(--line)",
                 borderRadius: 8,
@@ -431,7 +431,7 @@ export default function AdminTaskManagerPanel({
                 cursor: "pointer",
                 padding: "10px 12px",
                 borderRadius: 10,
-                background: "#080d18",
+                background: "#080e0b",
                 border: "1px solid var(--line)",
               }}
             >
@@ -522,7 +522,7 @@ export default function AdminTaskManagerPanel({
                     maxHeight: 200,
                     overflowY: "auto",
                     padding: 10,
-                    background: "#080d18",
+                    background: "#080e0b",
                     border: "1px solid var(--line)",
                     borderRadius: 10,
                   }}
@@ -604,7 +604,7 @@ export default function AdminTaskManagerPanel({
                   style={{
                     padding: 14,
                     borderRadius: 12,
-                    background: "#080d18",
+                    background: "#080e0b",
                     border: "1px solid var(--line)",
                   }}
                 >

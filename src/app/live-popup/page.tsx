@@ -12,7 +12,7 @@ function LivePopupContent() {
   const isAdmin = searchParams.get("isAdmin") === "1";
 
   return (
-    <main style={{ minHeight: "100vh", background: "#070b14", color: "#e6edf7" }}>
+    <main style={{ minHeight: "100vh", background: "#060a08", color: "#e6edf7" }}>
       <LiveRoomPanel
         isAdmin={isAdmin}
         defaultProgramId={programId}
@@ -35,7 +35,7 @@ export default function LivePopupPage() {
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            background: "#070b14",
+            background: "#060a08",
             color: "#e6edf7",
           }}
         >

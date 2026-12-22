@@ -117,7 +117,7 @@ export default function SignInPage() {
         alignItems: "center",
         justifyContent: "center",
         padding: 20,
-        background: "#070b14",
+        background: "#060a08",
         color: "#e6edf7",
       }}
     >
@@ -128,7 +128,7 @@ export default function SignInPage() {
           maxWidth: 420,
           padding: 28,
           borderRadius: 16,
-          background: "#0c1425",
+          background: "#0d1511",
           border: "1px solid rgba(148, 163, 184, 0.18)",
           boxShadow: "0 20px 50px rgba(0, 0, 0, 0.45)",
         }}
@@ -212,7 +212,7 @@ export default function SignInPage() {
                   width: "100%",
                   padding: "10px 12px",
                   borderRadius: 10,
-                  background: "#080d18",
+                  background: "#080e0b",
                   border: "1px solid rgba(148, 163, 184, 0.25)",
                   color: "#e6edf7",
                   fontSize: 14,
@@ -250,7 +250,7 @@ export default function SignInPage() {
                   width: "100%",
                   padding: "11px 12px",
                   borderRadius: 10,
-                  background: "#080d18",
+                  background: "#080e0b",
                   border: "1px solid rgba(148, 163, 184, 0.25)",
                   color: "#e6edf7",
                   fontSize: 18,

@@ -359,7 +359,7 @@ export default function AdminCodeSubmissionsPanel({
             value={selectedProgramId}
             onChange={(e) => setSelectedProgramId(e.target.value)}
             style={{
-              background: "#080d18",
+              background: "#080e0b",
               color: "var(--text)",
               border: "1px solid var(--line)",
               borderRadius: 8,
@@ -380,7 +380,7 @@ export default function AdminCodeSubmissionsPanel({
             value={verdictFilter}
             onChange={(e) => setVerdictFilter(e.target.value as "all" | "correct" | "incorrect")}
             style={{
-              background: "#080d18",
+              background: "#080e0b",
               color: "var(--text)",
               border: "1px solid var(--line)",
               borderRadius: 8,
@@ -399,7 +399,7 @@ export default function AdminCodeSubmissionsPanel({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{
-              background: "#080d18",
+              background: "#080e0b",
               color: "var(--text)",
               border: "1px solid var(--line)",
               borderRadius: 8,
@@ -489,7 +489,7 @@ export default function AdminCodeSubmissionsPanel({
                   key={s.id}
                   style={{
                     borderRadius: 12,
-                    background: "#080d18",
+                    background: "#080e0b",
                     border: "1px solid var(--line)",
                     overflow: "hidden",
                   }}
@@ -570,7 +570,7 @@ export default function AdminCodeSubmissionsPanel({
                       style={{
                         borderTop: "1px solid var(--line)",
                         padding: 14,
-                        background: "#060a12",
+                        background: "#060a08",
                         display: "grid",
                         gap: 12,
                       }}
@@ -610,7 +610,7 @@ export default function AdminCodeSubmissionsPanel({
                               style={{
                                 padding: "8px 12px",
                                 borderRadius: 8,
-                                background: "#0c1425",
+                                background: "#0d1511",
                                 border: "1px solid var(--line)",
                                 fontSize: 12,
                                 color: "#cbd5e1",
@@ -647,7 +647,7 @@ export default function AdminCodeSubmissionsPanel({
                                 margin: 0,
                                 padding: 12,
                                 borderRadius: 8,
-                                background: "#080d18",
+                                background: "#080e0b",
                                 border: "1px solid var(--line)",
                                 color: codeText ? "#e6edf7" : "#94a3b8",
                                 fontSize: 12,
@@ -666,7 +666,7 @@ export default function AdminCodeSubmissionsPanel({
                             style={{
                               padding: 10,
                               borderRadius: 8,
-                              background: "#080d18",
+                              background: "#080e0b",
                               border: "1px solid var(--line)",
                               fontSize: 12,
                             }}

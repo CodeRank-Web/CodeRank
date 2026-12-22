@@ -52,7 +52,7 @@ export default function BanEnforcer() {
         position: "fixed",
         inset: 0,
         zIndex: 99999,
-        background: "#070b14",
+        background: "#060a08",
         color: "#e6edf7",
         display: "flex",
         alignItems: "center",

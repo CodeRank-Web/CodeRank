@@ -20,7 +20,7 @@ export default function WorkspaceError({
         display: "grid",
         placeItems: "center",
         padding: 24,
-        background: "#060b14",
+        background: "#060a08",
         color: "#e2e8f0",
       }}
     >

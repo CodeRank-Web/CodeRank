@@ -562,7 +562,7 @@ function MeetWorkspace({
             justifyContent: "space-between",
             gap: 6,
             padding: "6px 8px",
-            background: "#0c1425",
+            background: "#0d1511",
             borderBottom: pipMinimized ? "none" : "1px solid var(--line)",
             flexWrap: "wrap",
           }}
@@ -615,7 +615,7 @@ function MeetWorkspace({
           alignItems: "center",
           justifyContent: "space-between",
           padding: "10px 12px",
-          background: "#0c1425",
+          background: "#0d1511",
           borderBottom: "1px solid var(--line)",
         }}
       >
@@ -675,7 +675,7 @@ function MeetWorkspace({
               value={selectedMic}
               onChange={(e) => switchMic(e.target.value)}
               style={{
-                background: "#080d18",
+                background: "#080e0b",
                 color: "var(--text)",
                 border: "1px solid var(--line)",
                 borderRadius: 8,
@@ -698,7 +698,7 @@ function MeetWorkspace({
               value={selectedCam}
               onChange={(e) => switchCam(e.target.value)}
               style={{
-                background: "#080d18",
+                background: "#080e0b",
                 color: "var(--text)",
                 border: "1px solid var(--line)",
                 borderRadius: 8,
@@ -826,7 +826,7 @@ function MeetWorkspace({
               width: 340,
               maxWidth: "100%",
               height: "100%",
-              background: "#0c1425",
+              background: "#0d1511",
               borderLeft: "1px solid var(--line)",
               display: "flex",
               flexDirection: "column",
@@ -902,7 +902,7 @@ function MeetWorkspace({
                           style={{
                             padding: 10,
                             borderRadius: 10,
-                            background: q.answered ? "rgba(34, 197, 94, 0.08)" : "#080d18",
+                            background: q.answered ? "rgba(34, 197, 94, 0.08)" : "#080e0b",
                             border: q.answered
                               ? "1px solid rgba(34, 197, 94, 0.35)"
                               : "1px solid var(--line)",
@@ -990,7 +990,7 @@ function MeetWorkspace({
                     placeholder="Ask a question..."
                     style={{
                       width: "100%",
-                      background: "#080d18",
+                      background: "#080e0b",
                       color: "var(--text)",
                       border: "1px solid var(--line)",
                       borderRadius: 8,
@@ -1037,7 +1037,7 @@ function MeetWorkspace({
                         style={{
                           padding: 10,
                           borderRadius: 10,
-                          background: "#080d18",
+                          background: "#080e0b",
                           border: "1px solid var(--line)",
                           display: "grid",
                           gap: 8,
@@ -1049,7 +1049,7 @@ function MeetWorkspace({
                           onChange={(e) => setPollQuestion(e.target.value)}
                           placeholder="Poll question..."
                           style={{
-                            background: "#0c1425",
+                            background: "#0d1511",
                             color: "var(--text)",
                             border: "1px solid var(--line)",
                             borderRadius: 6,
@@ -1070,7 +1070,7 @@ function MeetWorkspace({
                               placeholder={`Option ${idx + 1}`}
                               style={{
                                 flex: 1,
-                                background: "#0c1425",
+                                background: "#0d1511",
                                 color: "var(--text)",
                                 border: "1px solid var(--line)",
                                 borderRadius: 6,
@@ -1134,7 +1134,7 @@ function MeetWorkspace({
                         style={{
                           padding: 12,
                           borderRadius: 10,
-                          background: "#080d18",
+                          background: "#080e0b",
                           border: "1px solid var(--line)",
                           display: "grid",
                           gap: 8,
@@ -1174,7 +1174,7 @@ function MeetWorkspace({
                                   textAlign: "left",
                                   padding: "7px 10px",
                                   borderRadius: 8,
-                                  background: "#0c1425",
+                                  background: "#0d1511",
                                   border: selected
                                     ? "1px solid #60a5fa"
                                     : "1px solid var(--line)",
@@ -1709,7 +1709,7 @@ export default function LiveRoomPanel({
                 height: "100vh",
                 display: "flex",
                 flexDirection: "column",
-                background: "#070b14",
+                background: "#060a08",
                 padding: 10,
                 boxSizing: "border-box",
               }
@@ -1722,8 +1722,8 @@ export default function LiveRoomPanel({
                 width: pipMinimized ? 315 : 390,
                 maxWidth: "calc(100vw - 24px)",
                 zIndex: 9998,
-                background: "#0b1220",
-                border: "1px solid rgba(59, 130, 246, 0.55)",
+                background: "#080e0b",
+                border: "1px solid rgba(16, 185, 129, 0.55)",
                 borderRadius: 14,
                 boxShadow: "0 18px 48px rgba(0, 0, 0, 0.7)",
                 overflow: "hidden",
@@ -1744,7 +1744,7 @@ export default function LiveRoomPanel({
               justifyContent: "space-between",
               gap: 8,
               padding: "8px 10px",
-              background: "#0f172a",
+              background: "#0d1511",
               borderBottom: "1px solid var(--line)",
               cursor: "grab",
               userSelect: "none",
@@ -1824,7 +1824,7 @@ export default function LiveRoomPanel({
                   position: "fixed",
                   inset: 0,
                   zIndex: 9999,
-                  background: "#080d18",
+                  background: "#080e0b",
                   padding: 10,
                   display: "flex",
                   flexDirection: "column",
@@ -1849,7 +1849,7 @@ export default function LiveRoomPanel({
               borderRadius: isFullscreen || isPopup ? 8 : 12,
               overflow: "hidden",
               border: isFullscreen ? "none" : "1px solid var(--line)",
-              background: "#080d18",
+              background: "#080e0b",
               display: "flex",
               flexDirection: "column",
               flex: 1,

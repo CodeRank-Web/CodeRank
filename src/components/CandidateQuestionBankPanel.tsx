@@ -457,7 +457,7 @@ export default function CandidateQuestionBankPanel() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{
-              background: "#080d18",
+              background: "#080e0b",
               color: "var(--text)",
               border: "1px solid var(--line)",
               borderRadius: 8,
@@ -471,7 +471,7 @@ export default function CandidateQuestionBankPanel() {
             value={difficultyFilter}
             onChange={(e) => setDifficultyFilter(e.target.value)}
             style={{
-              background: "#080d18",
+              background: "#080e0b",
               color: "var(--text)",
               border: "1px solid var(--line)",
               borderRadius: 8,
@@ -489,7 +489,7 @@ export default function CandidateQuestionBankPanel() {
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as "all" | "solved" | "unsolved")}
             style={{
-              background: "#080d18",
+              background: "#080e0b",
               color: "var(--text)",
               border: "1px solid var(--line)",
               borderRadius: 8,
@@ -582,9 +582,9 @@ export default function CandidateQuestionBankPanel() {
                       padding: "10px 12px",
                       borderRadius: 10,
                       cursor: "pointer",
-                      background: active ? "rgba(59, 130, 246, 0.16)" : "#080d18",
+                      background: active ? "rgba(59, 130, 246, 0.16)" : "#080e0b",
                       border: active
-                        ? "1px solid rgba(59, 130, 246, 0.55)"
+                        ? "1px solid rgba(16, 185, 129, 0.55)"
                         : "1px solid var(--line)",
                       color: "var(--text)",
                     }}
@@ -668,7 +668,7 @@ export default function CandidateQuestionBankPanel() {
                       marginBottom: 14,
                       padding: 12,
                       borderRadius: 10,
-                      background: "#080d18",
+                      background: "#080e0b",
                       border: "1px solid var(--line)",
                     }}
                   >
@@ -713,7 +713,7 @@ export default function CandidateQuestionBankPanel() {
                               gap: 8,
                               padding: "8px 10px",
                               borderRadius: 8,
-                              background: "#0c1425",
+                              background: "#0d1511",
                               border: "1px solid var(--line)",
                               fontSize: 12,
                             }}
@@ -771,7 +771,7 @@ export default function CandidateQuestionBankPanel() {
                     style={{
                       padding: "8px 12px",
                       borderRadius: 8,
-                      background: "#080d18",
+                      background: "#080e0b",
                       border: "1px solid var(--line)",
                       fontSize: 12,
                       color: "#94a3b8",
@@ -795,7 +795,7 @@ export default function CandidateQuestionBankPanel() {
                           gap: 10,
                           padding: 10,
                           borderRadius: 8,
-                          background: "#080d18",
+                          background: "#080e0b",
                           border: "1px solid var(--line)",
                           fontSize: 12,
                         }}
@@ -843,7 +843,7 @@ export default function CandidateQuestionBankPanel() {
                       value={language}
                       onChange={(e) => handleLanguageChange(e.target.value)}
                       style={{
-                        background: "#080d18",
+                        background: "#080e0b",
                         color: "var(--text)",
                         border: "1px solid var(--line)",
                         borderRadius: 8,
@@ -968,7 +968,7 @@ export default function CandidateQuestionBankPanel() {
                     placeholder="Leave blank to use sample input..."
                     style={{
                       width: "100%",
-                      background: "#080d18",
+                      background: "#080e0b",
                       color: "var(--text)",
                       border: "1px solid var(--line)",
                       borderRadius: 8,
@@ -1037,7 +1037,7 @@ export default function CandidateQuestionBankPanel() {
                       style={{
                         padding: 12,
                         borderRadius: 10,
-                        background: "#080d18",
+                        background: "#080e0b",
                         border: "1px solid var(--line)",
                         fontSize: 12,
                       }}

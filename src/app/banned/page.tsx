@@ -17,7 +17,7 @@ export default async function BannedPage({ searchParams }: BannedPageProps) {
         alignItems: "center",
         justifyContent: "center",
         padding: 20,
-        background: "#070b14",
+        background: "#060a08",
         color: "#e6edf7",
       }}
     >
@@ -28,7 +28,7 @@ export default async function BannedPage({ searchParams }: BannedPageProps) {
           maxWidth: 460,
           padding: 28,
           borderRadius: 16,
-          background: "#0c1425",
+          background: "#0d1511",
           border: "1px solid rgba(244, 63, 94, 0.35)",
         }}
       >
@@ -53,7 +53,7 @@ export default async function BannedPage({ searchParams }: BannedPageProps) {
           style={{
             padding: "10px 12px",
             borderRadius: 10,
-            background: "#080d18",
+            background: "#080e0b",
             border: "1px solid rgba(148, 163, 184, 0.2)",
             fontSize: 13,
             color: "#94a3b8",

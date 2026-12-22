@@ -934,7 +934,7 @@ export default function AdminConsole({
                 setActiveProgramId(e.target.value);
               }}
               style={{
-                background: "#0c1425",
+                background: "#0d1511",
                 color: "var(--text)",
                 border: "1px solid var(--line)",
                 borderRadius: 8,
@@ -1200,7 +1200,7 @@ export default function AdminConsole({
                                   updateCandidate(c.id, { program_id: e.target.value })
                                 }
                                 style={{
-                                  background: "#0c1425",
+                                  background: "#0d1511",
                                   color: "var(--text)",
                                   border: "1px solid var(--line)",
                                   borderRadius: 8,

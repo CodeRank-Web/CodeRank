@@ -124,7 +124,7 @@ export default function QuestionBankUploadBox({
               onChange={(e) => setProgramId(e.target.value)}
               disabled={uploading}
               style={{
-                background: "#080d18",
+                background: "#080e0b",
                 color: "var(--text)",
                 border: "1px solid var(--line)",
                 borderRadius: 8,

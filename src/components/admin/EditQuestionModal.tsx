@@ -184,7 +184,7 @@ export default function EditQuestionModal({
                   style={{
                     padding: 10,
                     borderRadius: 8,
-                    background: "#080d18",
+                    background: "#080e0b",
                     border: "1px solid var(--line)",
                     display: "grid",
                     gap: 8,
