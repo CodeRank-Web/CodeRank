@@ -6,7 +6,7 @@ import {
   useLocalParticipant,
   useRoomContext,
 } from "@livekit/components-react";
-import { RoomEvent } from "livekit-client";
+import { Room, RoomEvent, VideoPresets } from "livekit-client";
 import {
   MEET_TOPIC,
   makeId,
