@@ -438,9 +438,14 @@ export default function AdminConsole({
     if (tab === "questions" && questionsLoadedForRef.current !== activeProgramId) {
       questionsLoadedForRef.current = activeProgramId;
       const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
-      void fetch(`/api/admin/questions${qs}`, { cache: "no-store" })
-        .then(async (res) => {
-          if (res.ok) setQuestions((await res.json()).questions ?? []);
+      const qUrl = `/api/admin/questions${qs}`;
+      const cachedQ = getCachedJson<{ questions?: Question[] }>(qUrl, 120_000);
+      if (cachedQ?.questions) {
+        setQuestions(cachedQ.questions);
+      }
+      void fetchAndCacheJson<{ questions?: Question[] }>(qUrl, { freshMs: 15_000 })
+        .then((data) => {
+          if (data.questions) setQuestions(data.questions);
         })
         .catch(() => {});
     } else if (tab === "settings" && !settingsLoadedRef.current) {
@@ -799,6 +804,20 @@ export default function AdminConsole({
   const crumbLabel = navItems.find((n) => n.id === tab)?.label ?? "Overview";
 
   const handleTabPrefetch = useCallback((tabId: string) => {
+    if (tabId === "questions") {
+      const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
+      void fetchAndCacheJson(`/api/admin/questions${qs}`, { freshMs: 15_000 }).catch(() => {});
+      return;
+    }
+    if (tabId === "tasks") {
+      const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
+      void fetchAndCacheJson(`/api/admin/tasks${qs}`, { freshMs: 12_000 }).catch(() => {});
+      return;
+    }
+    if (tabId === "bans") {
+      void fetchAndCacheJson("/api/admin/bans", { freshMs: 15_000 }).catch(() => {});
+      return;
+    }
     if (tabId === "settings") {
       void fetchAndCacheJson("/api/admin/settings", { freshMs: 60_000 }).catch(() => {});
       return;

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { fetchAndCacheJson, getCachedJson } from "@/lib/clientCache";
+import { downloadCsv } from "@/lib/csvExport";
 
 interface ProgramOption {
   id: string;
@@ -306,6 +307,25 @@ export default function AdminCodeSubmissionsPanel({
     });
   }, [submissions, verdictFilter, search]);
 
+  const handleExportCsv = useCallback(() => {
+    if (filtered.length === 0) return;
+    const rows = filtered.map((s) => ({
+      Candidate: s.candidateName,
+      Email: s.candidateEmail,
+      Program: s.programName,
+      Question: s.questionTitle,
+      Difficulty: s.questionDifficulty,
+      Language: s.language,
+      PassedTests: s.passedTests,
+      TotalTests: s.totalTests,
+      Verdict: s.isCorrect ? "Correct" : "Incorrect",
+      AwardedPoints: s.awardedPoints,
+      SubmittedAt: s.createdAt,
+    }));
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadCsv(`coderank-submissions-${stamp}.csv`, rows);
+  }, [filtered]);
+
   return (
     <div style={{ display: "grid", gap: 16 }}>
       {/* Filters */}
@@ -377,14 +397,24 @@ export default function AdminCodeSubmissionsPanel({
           />
         </div>
 
-        <button
-          type="button"
-          className="btn secondary small"
-          onClick={() => void handleManualRefresh()}
-          disabled={loading || refreshing}
-        >
-          {loading || refreshing ? "Refreshing..." : "Refresh"}
-        </button>
+        <div className="actions" style={{ gap: 8 }}>
+          <button
+            type="button"
+            className="btn secondary small"
+            onClick={handleExportCsv}
+            disabled={filtered.length === 0}
+          >
+            Export CSV
+          </button>
+          <button
+            type="button"
+            className="btn secondary small"
+            onClick={() => void handleManualRefresh()}
+            disabled={loading || refreshing}
+          >
+            {loading || refreshing ? "Refreshing..." : "Refresh"}
+          </button>
+        </div>
       </div>
 
       {errorMsg && (
@@ -422,7 +452,11 @@ export default function AdminCodeSubmissionsPanel({
         </div>
 
         {loading && submissions.length === 0 ? (
-          <div className="empty">Loading submitted codes...</div>
+          <div style={{ display: "grid", gap: 10 }} aria-busy="true" aria-label="Loading submissions">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton skeleton-row" />
+            ))}
+          </div>
         ) : filtered.length === 0 ? (
           <div className="empty">No Question Bank submissions recorded yet.</div>
         ) : (

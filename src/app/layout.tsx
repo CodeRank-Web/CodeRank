@@ -1,4 +1,6 @@
 import BanEnforcer from "@/components/BanEnforcer";
+import { Analytics } from "@vercel/analytics/next";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import type { Metadata } from "next";
 import "./globals.css";
 
@@ -14,8 +16,12 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body><BanEnforcer />
-        {children}</body>
+      <body>
+        <BanEnforcer />
+        {children}
+        <Analytics />
+        <SpeedInsights />
+      </body>
     </html>
   );
 }

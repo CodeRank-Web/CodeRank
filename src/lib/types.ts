@@ -114,10 +114,8 @@ export interface Submission {
 export interface PlatformSettings {
   id: number;
   supported_languages: string[];
-  promotion_threshold: number;
-  min_completed_assessments: number;
   leaderboard_visibility: string;
-  evaluation_mode: "tests_only" | "tests_and_ai";
+  evaluation_mode: "tests_only";
 }
 
 export interface FileSecurityScan {
