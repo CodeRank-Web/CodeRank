@@ -131,35 +131,46 @@ export async function POST(request: Request) {
     );
   }
 
-  // Cross-instance DB cooldown for formal submissions (prevents serverless cold-start bypass)
-  if (mode === "submit") {
-    const dbCheck = createAdminClient();
-    const { data: recentSub } = await dbCheck
-      .from("question_submission_logs")
-      .select("created_at")
-      .eq("candidate_id", auth.profile.id)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+  const admin = createAdminClient();
 
-    if (recentSub?.created_at) {
-      const elapsedMs = Date.now() - new Date(recentSub.created_at).getTime();
-      if (elapsedMs >= 0 && elapsedMs < 6000) {
-        const waitSec = Math.max(1, Math.ceil((6000 - elapsedMs) / 1000));
-        return NextResponse.json(
-          { error: `Submission cooldown active. Try again in ${waitSec}s.` },
-          { status: 429, headers: { "Retry-After": String(waitSec) } }
-        );
-      }
+  // Parallelize cooldown check, question fetch, and existing solution lookup (saves 2 DB round-trips)
+  const [recentSubRes, questionRes, existingSolRes] = await Promise.all([
+    mode === "submit"
+      ? admin
+          .from("question_submission_logs")
+          .select("created_at")
+          .eq("candidate_id", auth.profile.id)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    admin
+      .from("questions")
+      .select("*, test_cases(*)")
+      .eq("id", questionId)
+      .maybeSingle(),
+    mode === "submit"
+      ? admin
+          .from("question_solutions")
+          .select("solved, awarded_points")
+          .eq("question_id", questionId)
+          .eq("candidate_id", auth.profile.id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  if (mode === "submit" && recentSubRes.data?.created_at) {
+    const elapsedMs = Date.now() - new Date(recentSubRes.data.created_at).getTime();
+    if (elapsedMs >= 0 && elapsedMs < 6000) {
+      const waitSec = Math.max(1, Math.ceil((6000 - elapsedMs) / 1000));
+      return NextResponse.json(
+        { error: `Submission cooldown active. Try again in ${waitSec}s.` },
+        { status: 429, headers: { "Retry-After": String(waitSec) } }
+      );
     }
   }
 
-  const admin = createAdminClient();
-  const { data: question, error: qErr } = await admin
-    .from("questions")
-    .select("*, test_cases(*)")
-    .eq("id", questionId)
-    .maybeSingle();
+  const { data: question, error: qErr } = questionRes;
 
   if (qErr || !question) {
     return NextResponse.json({ error: "Question not found." }, { status: 404 });
@@ -293,65 +304,75 @@ export async function POST(request: Request) {
 
   const difficultyPoints = getQuestionDifficultyPoints(qObj.difficulty ?? qObj.level);
 
-  const { data: existing } = await admin
-    .from("question_solutions")
-    .select("solved, awarded_points")
-    .eq("question_id", questionId)
-    .eq("candidate_id", auth.profile.id)
-    .maybeSingle();
-
+  const existing = existingSolRes.data as { solved?: boolean; awarded_points?: number } | null;
   const previouslySolved = Boolean(existing?.solved);
   const previousPoints = Number(existing?.awarded_points ?? 0) || 0;
 
   const finalSolved = previouslySolved || solvedNow;
   const finalPoints = finalSolved ? Math.max(previousPoints, difficultyPoints) : 0;
   const newlyEarnedPoints = solvedNow && !previouslySolved ? difficultyPoints : 0;
-
-  await admin.from("question_solutions").upsert(
-    {
-      question_id: questionId,
-      candidate_id: auth.profile.id,
-      language,
-      code,
-      passed_tests: passedCount,
-      total_tests: totalTests,
-      solved: finalSolved,
-      awarded_points: finalPoints,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "question_id,candidate_id" }
-  );
-  await syncCandidateProfilePoints(auth.profile.id).catch(() => {});
+  const isPracticeReSolve = previouslySolved;
 
   const codeHash = crypto
     .createHash("sha256")
     .update(`${questionId}::${language}::${code.trim()}`)
     .digest("hex");
 
-  const summaryText = `Test runner: passed ${passedCount}/${totalTests} cases (Visible: ${visiblePassed}/${visibleCasesCount}, Hidden: ${hiddenPassed}/${hiddenCasesCount}).`;
+  const practiceNote = isPracticeReSolve ? " [Practice re-solve · 0 pts]" : "";
+  const summaryText = `Test runner: passed ${passedCount}/${totalTests} cases (Visible: ${visiblePassed}/${visibleCasesCount}, Hidden: ${hiddenPassed}/${hiddenCasesCount}).${practiceNote}`;
 
-  await admin
-    .from("question_submission_logs")
-    .insert({
-      question_id: questionId,
-      candidate_id: auth.profile.id,
-      program_id: auth.profile.program_id || qProg || null,
-      language,
-      code,
-      code_hash: codeHash,
-      stdout: combinedStdout,
-      stderr: combinedStderr,
-      passed_tests: passedCount,
-      total_tests: totalTests,
-      is_correct: solvedNow,
-      verdict,
-      ai_provider: "test-runner",
-      ai_quality_score: null,
-      ai_analysis: summaryText,
-      ai_cached: false,
-      awarded_points: solvedNow ? difficultyPoints : 0,
-    })
-    .then(() => {}, () => {});
+  // Protect previously accepted solution if a practice attempt fails; run DB writes in parallel
+  const shouldUpsertSolution = !previouslySolved || solvedNow;
+  const dbWrites: Array<PromiseLike<unknown>> = [
+    admin
+      .from("question_submission_logs")
+      .insert({
+        question_id: questionId,
+        candidate_id: auth.profile.id,
+        program_id: auth.profile.program_id || qProg || null,
+        language,
+        code,
+        code_hash: codeHash,
+        stdout: combinedStdout,
+        stderr: combinedStderr,
+        passed_tests: passedCount,
+        total_tests: totalTests,
+        is_correct: solvedNow,
+        verdict,
+        ai_provider: "test-runner",
+        ai_quality_score: null,
+        ai_analysis: summaryText,
+        ai_cached: false,
+        awarded_points: newlyEarnedPoints,
+      })
+      .then(() => {}, () => {}),
+  ];
+
+  if (shouldUpsertSolution) {
+    dbWrites.push(
+      admin.from("question_solutions").upsert(
+        {
+          question_id: questionId,
+          candidate_id: auth.profile.id,
+          language,
+          code,
+          passed_tests: passedCount,
+          total_tests: totalTests,
+          solved: finalSolved,
+          awarded_points: finalPoints,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "question_id,candidate_id" }
+      )
+    );
+  }
+
+  await Promise.all(dbWrites);
+
+  // Only recompute & invalidate profile/leaderboard points when new points were actually earned
+  if (newlyEarnedPoints > 0) {
+    await syncCandidateProfilePoints(auth.profile.id).catch(() => {});
+  }
 
   return NextResponse.json({
     mode: "submit",
@@ -363,5 +384,6 @@ export async function POST(request: Request) {
     stderr: combinedStderr,
     awardedPoints: finalPoints,
     newlyEarnedPoints,
+    practiceMode: isPracticeReSolve,
   });
 }

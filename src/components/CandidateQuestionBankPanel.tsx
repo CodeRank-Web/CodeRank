@@ -255,14 +255,29 @@ export default function CandidateQuestionBankPanel() {
   }
 
   function handleLanguageChange(nextLang: string) {
+    if (selectedId) {
+      // Save current language's work before switching so nothing is lost
+      writeLocalDraft(selectedId, language, code);
+      writeLocalDraftLang(selectedId, nextLang);
+    }
     setLanguage(nextLang);
     if (selectedId) {
-      writeLocalDraftLang(selectedId, nextLang);
       const localDraft = readLocalDraft(selectedId, nextLang);
       if (localDraft !== null) {
         setCode(localDraft);
         return;
       }
+      if (
+        selectedQuestion &&
+        selectedQuestion.savedCode &&
+        normalizeLanguageId(selectedQuestion.savedLanguage || "") === nextLang
+      ) {
+        setCode(selectedQuestion.savedCode);
+        return;
+      }
+      // Switching to a fresh language (e.g. re-solving in another language): load clean template
+      setCode(getDefaultTemplate(nextLang));
+      return;
     }
     if (isAnyDefaultTemplate(code)) {
       setCode(getDefaultTemplate(nextLang));
@@ -628,8 +643,9 @@ export default function CandidateQuestionBankPanel() {
                           color: "#86efac",
                           borderColor: "rgba(34, 197, 94, 0.4)",
                         }}
+                        title="You already earned points for this question. You can re-solve it in any language for practice (0 pts)."
                       >
-                        ✓ Solved
+                        ✓ Solved · Practice Mode (0 pts)
                       </span>
                     )}
                     <button
@@ -891,9 +907,17 @@ export default function CandidateQuestionBankPanel() {
                       className="btn success small"
                       disabled={running !== null}
                       onClick={() => execute("submit")}
-                      title="Shortcut: Ctrl+Shift+Enter"
+                      title={
+                        selectedQuestion.solved
+                          ? "Practice re-solve in any language (0 pts) · Ctrl+Shift+Enter"
+                          : "Shortcut: Ctrl+Shift+Enter"
+                      }
                     >
-                      {running === "submit" ? "Running Tests..." : "✓ Submit"}
+                      {running === "submit"
+                        ? "Running Tests..."
+                        : selectedQuestion.solved
+                        ? "✓ Submit Practice (0 pts)"
+                        : "✓ Submit"}
                     </button>
                   </div>
                 </div>
