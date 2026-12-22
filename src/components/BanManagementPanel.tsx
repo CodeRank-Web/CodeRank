@@ -327,7 +327,11 @@ export default function BanManagementPanel() {
         </div>
 
         {loading && users.length === 0 ? (
-          <div className="empty">Loading users...</div>
+          <div style={{ display: "grid", gap: 10 }} aria-busy="true" aria-label="Loading users">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton skeleton-row" />
+            ))}
+          </div>
         ) : filteredUsers.length === 0 ? (
           <div className="empty">No matching users found.</div>
         ) : (

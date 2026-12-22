@@ -294,7 +294,11 @@ export default function CandidateTasksPanel() {
         </div>
 
         {loading && tasks.length === 0 ? (
-          <div className="empty">Loading your tasks...</div>
+          <div style={{ display: "grid", gap: 10 }} aria-busy="true" aria-label="Loading tasks">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton skeleton-row" />
+            ))}
+          </div>
         ) : visibleTasks.length === 0 ? (
           <div className="empty">No tasks allocated to you yet.</div>
         ) : (

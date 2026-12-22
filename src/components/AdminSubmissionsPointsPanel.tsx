@@ -406,7 +406,11 @@ export default function AdminSubmissionsPointsPanel({
         </div>
 
         {loading && submissions.length === 0 ? (
-          <div className="empty">Loading submissions...</div>
+          <div style={{ display: "grid", gap: 10 }} aria-busy="true" aria-label="Loading submissions">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton skeleton-row" />
+            ))}
+          </div>
         ) : filteredSubmissions.length === 0 ? (
           <div className="empty">
             {onlyZips
@@ -508,7 +512,11 @@ export default function AdminSubmissionsPointsPanel({
         </small>
 
         {loading && candidates.length === 0 ? (
-          <div className="empty">Loading candidate points...</div>
+          <div style={{ display: "grid", gap: 10 }} aria-busy="true" aria-label="Loading candidate points">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton skeleton-row" />
+            ))}
+          </div>
         ) : filteredCandidates.length === 0 ? (
           <div className="empty">No candidates found for this filter.</div>
         ) : (

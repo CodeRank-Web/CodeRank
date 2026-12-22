@@ -156,7 +156,11 @@ export default function PointsLeaderboardPanel({
       )}
 
       {loading && entries.length === 0 ? (
-        <div className="empty">Loading points rankings...</div>
+        <div style={{ display: "grid", gap: 10 }} aria-busy="true" aria-label="Loading rankings">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton skeleton-row" />
+            ))}
+          </div>
       ) : entries.length === 0 ? (
         <div className="empty">No ranked candidates yet.</div>
       ) : (

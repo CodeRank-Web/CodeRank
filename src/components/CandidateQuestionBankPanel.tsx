@@ -535,7 +535,11 @@ export default function CandidateQuestionBankPanel() {
 
       {loading && questions.length === 0 ? (
         <div className="panel">
-          <div className="empty">Loading question bank...</div>
+          <div style={{ display: "grid", gap: 10 }} aria-busy="true" aria-label="Loading question bank">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton skeleton-row" />
+            ))}
+          </div>
         </div>
       ) : questions.length === 0 ? (
         <div className="panel">

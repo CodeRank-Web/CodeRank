@@ -327,7 +327,11 @@ export default function WorldviewPanel() {
         )}
 
         {loading && !data ? (
-          <div className="empty">Loading Worldview directory...</div>
+          <div style={{ display: "grid", gap: 10 }} aria-busy="true" aria-label="Loading directory">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton skeleton-row" />
+            ))}
+          </div>
         ) : filteredUsers.length === 0 ? (
           <div className="empty">No members match your current filters.</div>
         ) : (

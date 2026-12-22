@@ -1,6 +1,6 @@
 # CodeRank — Full-Stack Community Coding Assessment Platform
 
-Complete Next.js 15 + Supabase + OnlineCompiler.io (+ optional Gemini AI review) implementation of CodeRank. Runs completely on **$0/month free tiers**.
+Complete Next.js 15 + Supabase + OnlineCompiler.io implementation of CodeRank. Runs completely on **$0/month free tiers**.
 
 ## What's Included
 
@@ -17,7 +17,6 @@ Complete Next.js 15 + Supabase + OnlineCompiler.io (+ optional Gemini AI review)
   - C, C++, Python, and Java starter templates with Tab indent & `Ctrl+Enter` execution
   - Debounced autosave to PostgreSQL + automatic draft grading when the timer expires
   - Isolated gVisor sandbox execution via OnlineCompiler.io (100,000 free runs/month)
-  - Optional Gemini AI code quality review
 
 ---
 
@@ -45,10 +44,6 @@ Complete Next.js 15 + Supabase + OnlineCompiler.io (+ optional Gemini AI review)
 1. Sign up free (no credit card required) at [api.onlinecompiler.io](https://api.onlinecompiler.io).
 2. Copy your REST API key from the dashboard → `ONLINECOMPILER_API_KEY`.
    - Includes **100,000 runs/month** across C (`gcc-15`), C++ (`g++-15`), Python (`python-3.14`), and Java (`openjdk-25`).
-
-### Step 4 — (Optional) Enable Gemini AI Code Quality Reviews
-1. Get an API key from [Google AI Studio](https://aistudio.google.com).
-2. Set `GEMINI_API_KEY` in your environment variables. Leave it empty if you want 100% test-case-only grading.
 
 ### Step 5 — Run Locally or Deploy to Vercel
 **Local Development:**

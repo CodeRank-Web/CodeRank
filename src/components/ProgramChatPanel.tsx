@@ -707,7 +707,11 @@ export default function ProgramChatPanel({
         }}
       >
         {loading && messages.length === 0 ? (
-          <div className="empty">Loading messages...</div>
+          <div style={{ display: "grid", gap: 10 }} aria-busy="true" aria-label="Loading messages">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton skeleton-row" />
+            ))}
+          </div>
         ) : messages.length === 0 ? (
           <div className="empty">
             No messages yet in this program. Start the conversation below!

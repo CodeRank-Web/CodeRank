@@ -528,7 +528,11 @@ export default function AdminTaskManagerPanel({
         </div>
 
         {loading && tasks.length === 0 ? (
-          <div className="empty">Loading tasks...</div>
+          <div style={{ display: "grid", gap: 10 }} aria-busy="true" aria-label="Loading tasks">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="skeleton skeleton-row" />
+            ))}
+          </div>
         ) : tasks.length === 0 ? (
           <div className="empty">No tasks allocated yet.</div>
         ) : (
