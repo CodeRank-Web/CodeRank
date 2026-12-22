@@ -69,6 +69,13 @@ export default function AdminCodeSubmissionsPanel({
     return !cached;
   });
   const [refreshing, setRefreshing] = useState(false);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState<boolean>(() => {
+    const cached = getCachedJson<{ pagination?: { hasMore?: boolean } }>(endpoint, 120_000);
+    return Boolean(cached?.pagination?.hasMore);
+  });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const pageRef = useRef(1);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,12 +90,16 @@ export default function AdminCodeSubmissionsPanel({
       silentNextRef.current = false;
 
       const cached = getCachedJson<{
+        pagination?: { hasMore?: boolean };
         programs?: ProgramOption[];
         submissions?: CodeSubmissionItem[];
       }>(endpoint, 120_000);
       if (cached && !isSilent && !isForce) {
         setPrograms(cached.programs || []);
         setSubmissions(cached.submissions || []);
+        setPage(1);
+        pageRef.current = 1;
+        setHasMore(Boolean(cached.pagination?.hasMore));
         setLoading(false);
       } else if (!isSilent && !isForce) {
         setLoading(true);
@@ -97,6 +108,7 @@ export default function AdminCodeSubmissionsPanel({
       setErrorMsg(null);
       try {
         const data = await fetchAndCacheJson<{
+          pagination?: { hasMore?: boolean };
           programs?: ProgramOption[];
           submissions?: CodeSubmissionItem[];
         }>(endpoint, {
@@ -104,7 +116,18 @@ export default function AdminCodeSubmissionsPanel({
           freshMs: 12_000,
         });
         setPrograms(data.programs || []);
-        setSubmissions(data.submissions || []);
+        const freshRows = data.submissions || [];
+        if (isSilent && pageRef.current > 1) {
+          setSubmissions((prev) => {
+            const freshIds = new Set(freshRows.map((r) => r.id));
+            return [...freshRows, ...prev.filter((r) => !freshIds.has(r.id))];
+          });
+        } else {
+          setSubmissions(freshRows);
+          setPage(1);
+          pageRef.current = 1;
+          setHasMore(Boolean(data.pagination?.hasMore));
+        }
       } catch (err) {
         if (!cached || isForce) {
           setErrorMsg(
@@ -208,6 +231,42 @@ export default function AdminCodeSubmissionsPanel({
     },
     [expandedId, detailsById, fetchSubmissionDetail]
   );
+
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMore || !hasMore) return;
+    const nextPage = page + 1;
+    const sep = endpoint.includes("?") ? "&" : "?";
+    const nextUrl = `${endpoint}${sep}page=${nextPage}`;
+    setLoadingMore(true);
+    setErrorMsg(null);
+    try {
+      const data = await fetchAndCacheJson<{
+        pagination?: { hasMore?: boolean };
+        submissions?: CodeSubmissionItem[];
+      }>(nextUrl, { freshMs: 30_000 });
+      const incoming = data.submissions || [];
+      setSubmissions((prev) => {
+        const seen = new Set(prev.map((r) => r.id));
+        const merged = [...prev];
+        for (const row of incoming) {
+          if (!seen.has(row.id)) {
+            seen.add(row.id);
+            merged.push(row);
+          }
+        }
+        return merged;
+      });
+      setPage(nextPage);
+      pageRef.current = nextPage;
+      setHasMore(Boolean(data.pagination?.hasMore));
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Network error while loading older submissions."
+      );
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [endpoint, hasMore, loadingMore, page]);
 
   const handleManualRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -586,6 +645,18 @@ export default function AdminCodeSubmissionsPanel({
                 </div>
               );
             })}
+            {hasMore && (
+              <div style={{ display: "flex", justifyContent: "center", paddingTop: 6 }}>
+                <button
+                  type="button"
+                  className="btn secondary small"
+                  disabled={loadingMore}
+                  onClick={() => void handleLoadMore()}
+                >
+                  {loadingMore ? "Loading older submissions..." : "Load older submissions"}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

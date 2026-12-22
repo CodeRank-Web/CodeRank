@@ -93,15 +93,8 @@ export async function GET(request: Request) {
     logsQuery = logsQuery.eq("program_id", programIdFilter);
   }
 
-  const [
-    { data: rawLogs, error: logsErr },
-    { data: profiles },
-    { data: questions },
-    { data: programs },
-  ] = await Promise.all([
+  const [{ data: rawLogs, error: logsErr }, { data: programs }] = await Promise.all([
     logsQuery,
-    admin.from("profiles").select("id, full_name, email, program_id"),
-    admin.from("questions").select("id, title, difficulty"),
     admin.from("programs").select("id, name").order("name", { ascending: true }),
   ]);
 
@@ -115,6 +108,18 @@ export async function GET(request: Request) {
   const allFetched = (rawLogs ?? []) as LogRow[];
   const hasMore = allFetched.length > limit;
   const logs = hasMore ? allFetched.slice(0, limit) : allFetched;
+
+  const candidateIds = Array.from(new Set(logs.map((r) => r.candidate_id).filter(Boolean)));
+  const questionIds = Array.from(new Set(logs.map((r) => r.question_id).filter(Boolean)));
+
+  const [{ data: profiles }, { data: questions }] = await Promise.all([
+    candidateIds.length > 0
+      ? admin.from("profiles").select("id, full_name, email, program_id").in("id", candidateIds)
+      : Promise.resolve({ data: [] as ProfileRow[] }),
+    questionIds.length > 0
+      ? admin.from("questions").select("id, title, difficulty").in("id", questionIds)
+      : Promise.resolve({ data: [] as QuestionRow[] }),
+  ]);
 
   const profileMap = new Map(((profiles ?? []) as ProfileRow[]).map((p) => [p.id, p]));
   const questionMap = new Map(((questions ?? []) as QuestionRow[]).map((q) => [q.id, q]));

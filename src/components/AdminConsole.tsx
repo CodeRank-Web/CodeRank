@@ -752,6 +752,32 @@ export default function AdminConsole({
 
   const crumbLabel = navItems.find((n) => n.id === tab)?.label ?? "Overview";
 
+  const handleTabPrefetch = useCallback((tabId: string) => {
+    if (tabId === "live") {
+      prefetchLiveRoom();
+      return;
+    }
+    if (tabId === "submissions") {
+      const pid = activeProgramId;
+      const url = pid
+        ? `/api/admin/code-submissions?programId=${encodeURIComponent(pid)}`
+        : "/api/admin/code-submissions";
+      void fetchAndCacheJson(url, { freshMs: 12_000 }).catch(() => {});
+      return;
+    }
+    if (tabId === "leaderboard") {
+      const pid = "";
+      const url = pid
+        ? `/api/leaderboard/points?programId=${encodeURIComponent(pid)}`
+        : "/api/leaderboard/points";
+      void fetchAndCacheJson(url, { freshMs: 15_000 }).catch(() => {});
+      return;
+    }
+    if (tabId === "worldview") {
+      void fetchAndCacheJson("/api/worldview", { freshMs: 20_000 }).catch(() => {});
+    }
+  }, [activeProgramId]);
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -766,7 +792,7 @@ export default function AdminConsole({
               key={item.id}
               className={tab === item.id ? "active" : ""}
               onClick={() => setTab(item.id)}
-             onMouseEnter={item.id === "live" ? prefetchLiveRoom : undefined} onFocus={item.id === "live" ? prefetchLiveRoom : undefined}>
+             onMouseEnter={() => handleTabPrefetch(item.id)} onFocus={() => handleTabPrefetch(item.id)}>
               <span className="ico">{item.ico}</span> {item.label}
               {item.badge ? (
                 <span style={{ marginLeft: "auto", color: "var(--amber)", fontWeight: 700 }}>

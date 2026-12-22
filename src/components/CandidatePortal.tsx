@@ -144,6 +144,14 @@ export default function CandidatePortal({
     syncMyPoints();
   }, [syncMyPoints, tab]);
 
+  const prefetchLeaderboard = useCallback(() => {
+    const pid = "";
+    const url = pid
+      ? `/api/leaderboard/points?programId=${encodeURIComponent(pid)}`
+      : "/api/leaderboard/points";
+    void fetchAndCacheJson(url, { freshMs: 15_000 }).catch(() => {});
+  }, []);
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -172,6 +180,8 @@ export default function CandidatePortal({
           <button
             type="button"
             className={tab === "leaderboard" ? "active" : ""}
+            onMouseEnter={prefetchLeaderboard}
+            onFocus={prefetchLeaderboard}
             onClick={() => openTab("leaderboard")}
           >
             <span className="ico">♛</span> Leaderboard
