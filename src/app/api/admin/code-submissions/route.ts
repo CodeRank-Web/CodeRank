@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isAdminRole, requireApprovedUser } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
@@ -43,26 +43,22 @@ interface ProgramRow {
 }
 
 export async function GET(request: Request) {
-  const auth = await requireApprovedUser();
+  const auth = await requireAdmin();
   if (auth.error) return auth.error;
-  if (!isAdminRole(auth.profile.role)) {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
-  }
 
   const { searchParams } = new URL(request.url);
   const programIdFilter = searchParams.get("programId")?.trim() || "";
   const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
-  const limit = Math.min(200, Math.max(10, Number.parseInt(searchParams.get("limit") || "100", 10) || 100));
+  const limit = Math.min(200, Math.max(10, Number.parseInt(searchParams.get("limit") || "50", 10) || 50));
   const from = (page - 1) * limit;
-  const to = from + limit - 1;
+  const to = from + limit; // Fetch 1 extra row to compute hasMore without slow COUNT(*)
 
   const admin = createAdminClient();
 
   let logsQuery = admin
     .from("question_submission_logs")
     .select(
-      "id, question_id, candidate_id, program_id, language, code, stdout, stderr, passed_tests, total_tests, is_correct, verdict, ai_analysis, awarded_points, created_at",
-      { count: "exact" }
+      "id, question_id, candidate_id, program_id, language, code, stdout, stderr, passed_tests, total_tests, is_correct, verdict, ai_analysis, awarded_points, created_at"
     )
     .order("created_at", { ascending: false })
     .range(from, to);
@@ -72,7 +68,7 @@ export async function GET(request: Request) {
   }
 
   const [
-    { data: logs, error: logsErr, count: totalLogs },
+    { data: rawLogs, error: logsErr },
     { data: profiles },
     { data: questions },
     { data: programs },
@@ -90,11 +86,15 @@ export async function GET(request: Request) {
     );
   }
 
+  const allFetched = (rawLogs ?? []) as LogRow[];
+  const hasMore = allFetched.length > limit;
+  const logs = hasMore ? allFetched.slice(0, limit) : allFetched;
+
   const profileMap = new Map(((profiles ?? []) as ProfileRow[]).map((p) => [p.id, p]));
   const questionMap = new Map(((questions ?? []) as QuestionRow[]).map((q) => [q.id, q]));
   const programMap = new Map(((programs ?? []) as ProgramRow[]).map((p) => [p.id, p.name]));
 
-  const items = ((logs ?? []) as LogRow[]).map((row) => {
+  const items = logs.map((row) => {
     const cand = profileMap.get(row.candidate_id);
     const q = questionMap.get(row.question_id);
     const effProgramId = row.program_id || cand?.program_id || "";
@@ -126,8 +126,8 @@ export async function GET(request: Request) {
     pagination: {
       page,
       limit,
-      total: totalLogs ?? (logs?.length ?? 0),
-      hasMore: from + (logs?.length ?? 0) < (totalLogs ?? 0),
+      total: from + logs.length,
+      hasMore,
     },
     programs: (programs ?? []) as ProgramRow[],
     submissions: items,

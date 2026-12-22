@@ -1,6 +1,7 @@
 "use client";
 
 import { createClient } from "@/lib/supabase/client";
+import { fetchAndCacheJson } from "@/lib/clientCache";
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
@@ -360,10 +361,12 @@ export default function AdminConsole({
       if (initialData?.deferredHydration) {
         let cancelled = false;
         const qs = activeProgramId ? `?programId=${encodeURIComponent(activeProgramId)}` : "";
-        // Only hydrate candidates + leaderboard on mount; questions & settings load lazily on tab open
+        // Hydrate candidates + leaderboard on mount, and pre-warm Leaderboard & Submitted Code caches
         void Promise.all([
           fetch(`/api/admin/candidates${qs}`, { cache: "no-store" }),
           fetch(`/api/leaderboard${qs}`, { cache: "no-store" }),
+          fetchAndCacheJson(`/api/leaderboard/points${qs}`).catch(() => null),
+          fetchAndCacheJson(`/api/admin/code-submissions${qs}`).catch(() => null),
         ])
           .then(async ([candR, lbR]) => {
             if (cancelled) return;

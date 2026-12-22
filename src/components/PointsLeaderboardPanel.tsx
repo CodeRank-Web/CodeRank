@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { downloadCsv } from "@/lib/csvExport";
+import { fetchAndCacheJson, getCachedJson } from "@/lib/clientCache";
 
 interface LeaderboardEntry {
   rank: number;
@@ -27,33 +28,50 @@ export default function PointsLeaderboardPanel({
   programId = "",
   isAdmin = false,
 }: PointsLeaderboardPanelProps) {
-  const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const endpoint = programId
+    ? `/api/leaderboard/points?programId=${encodeURIComponent(programId)}`
+    : "/api/leaderboard/points";
+
+  const [entries, setEntries] = useState<LeaderboardEntry[]>(() => {
+    const cached = getCachedJson<{ leaderboard?: LeaderboardEntry[] }>(endpoint, 120_000);
+    return cached?.leaderboard ?? [];
+  });
+  const [loading, setLoading] = useState<boolean>(() => {
+    const cached = getCachedJson<{ leaderboard?: LeaderboardEntry[] }>(endpoint, 120_000);
+    return !cached;
+  });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const silentNextRef = useRef(false);
   const loadLeaderboard = useCallback(async () => {
     const isSilent = silentNextRef.current;
-
     silentNextRef.current = false;
 
-    if (!isSilent) setLoading(true);
+    const cached = getCachedJson<{ leaderboard?: LeaderboardEntry[] }>(endpoint, 120_000);
+    if (cached && !isSilent) {
+      setEntries(cached.leaderboard || []);
+      setLoading(false);
+    } else if (!isSilent) {
+      setLoading(true);
+    }
+
     setErrorMsg(null);
     try {
-      const qs = programId ? `?programId=${encodeURIComponent(programId)}` : "";
-      const res = await fetch(`/api/leaderboard/points${qs}`, { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Failed to load points leaderboard.");
-        return;
-      }
+      const data = await fetchAndCacheJson<{ leaderboard?: LeaderboardEntry[] }>(endpoint, {
+        force: isSilent,
+        freshMs: 12_000,
+      });
       setEntries(data.leaderboard || []);
-    } catch {
-      setErrorMsg("Network error while loading points leaderboard.");
+    } catch (err) {
+      if (!cached) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Network error while loading points leaderboard."
+        );
+      }
     } finally {
       setLoading(false);
     }
-  }, [programId]);
+  }, [endpoint]);
 
   useEffect(() => {
     loadLeaderboard();

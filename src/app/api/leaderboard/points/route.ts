@@ -1,25 +1,43 @@
 import { NextResponse } from "next/server";
-import { isAdminRole, requireApprovedUser } from "@/lib/auth";
+import { getCurrentProfile, isAdminRole } from "@/lib/auth";
+import { getActiveBan } from "@/lib/bans";
 import { computeUnifiedLeaderboard } from "@/lib/points";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const auth = await requireApprovedUser();
-  if (auth.error) return auth.error;
+  const profile = await getCurrentProfile();
+  if (!profile) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  if (profile.status !== "approved") {
+    return NextResponse.json({ error: "Approval required." }, { status: 403 });
+  }
 
-  const isAdmin = isAdminRole(auth.profile.role);
+  const isAdmin = isAdminRole(profile.role);
   const { searchParams } = new URL(request.url);
   const requestedProgramId = searchParams.get("programId")?.trim() || "";
 
   const targetProgramId = isAdmin
     ? requestedProgramId
-    : auth.profile.program_id || "";
+    : profile.program_id || "";
 
   try {
-    const { ranked, pointsByUserId } = await computeUnifiedLeaderboard(targetProgramId);
-    const me = pointsByUserId.get(auth.profile.id) ?? null;
+    // Run ban check (for candidates only) in parallel with leaderboard computation
+    const [activeBan, { ranked, pointsByUserId }] = await Promise.all([
+      isAdmin ? Promise.resolve(null) : getActiveBan(profile.id),
+      computeUnifiedLeaderboard(targetProgramId),
+    ]);
+
+    if (activeBan) {
+      return NextResponse.json(
+        { error: "Your account is currently banned.", ban: activeBan },
+        { status: 403 }
+      );
+    }
+
+    const me = pointsByUserId.get(profile.id) ?? null;
     return NextResponse.json({
       programId: targetProgramId || null,
       mySummary: me,

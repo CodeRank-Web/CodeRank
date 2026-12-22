@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { fetchAndCacheJson, getCachedJson } from "@/lib/clientCache";
 
 interface ProgramOption {
   id: string;
@@ -35,14 +36,27 @@ export default function AdminCodeSubmissionsPanel({
 }: {
   defaultProgramId?: string;
 }) {
-  const [programs, setPrograms] = useState<ProgramOption[]>([]);
   const [selectedProgramId, setSelectedProgramId] = useState(defaultProgramId);
-  const [submissions, setSubmissions] = useState<CodeSubmissionItem[]>([]);
+  const endpoint = selectedProgramId
+    ? `/api/admin/code-submissions?programId=${encodeURIComponent(selectedProgramId)}`
+    : "/api/admin/code-submissions";
+
+  const [programs, setPrograms] = useState<ProgramOption[]>(() => {
+    const cached = getCachedJson<{ programs?: ProgramOption[] }>(endpoint, 120_000);
+    return cached?.programs ?? [];
+  });
+  const [submissions, setSubmissions] = useState<CodeSubmissionItem[]>(() => {
+    const cached = getCachedJson<{ submissions?: CodeSubmissionItem[] }>(endpoint, 120_000);
+    return cached?.submissions ?? [];
+  });
   const [verdictFilter, setVerdictFilter] = useState<"all" | "correct" | "incorrect">("all");
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => {
+    const cached = getCachedJson<{ submissions?: CodeSubmissionItem[] }>(endpoint, 120_000);
+    return !cached;
+  });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -52,29 +66,41 @@ export default function AdminCodeSubmissionsPanel({
   const silentNextRef = useRef(false);
   const loadSubmissions = useCallback(async () => {
     const isSilent = silentNextRef.current;
-
     silentNextRef.current = false;
 
-    if (!isSilent) setLoading(true);
+    const cached = getCachedJson<{
+      programs?: ProgramOption[];
+      submissions?: CodeSubmissionItem[];
+    }>(endpoint, 120_000);
+    if (cached && !isSilent) {
+      setPrograms(cached.programs || []);
+      setSubmissions(cached.submissions || []);
+      setLoading(false);
+    } else if (!isSilent) {
+      setLoading(true);
+    }
+
     setErrorMsg(null);
     try {
-      const qs = selectedProgramId
-        ? `?programId=${encodeURIComponent(selectedProgramId)}`
-        : "";
-      const res = await fetch(`/api/admin/code-submissions${qs}`, { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || "Failed to load code submissions.");
-        return;
-      }
+      const data = await fetchAndCacheJson<{
+        programs?: ProgramOption[];
+        submissions?: CodeSubmissionItem[];
+      }>(endpoint, {
+        force: isSilent,
+        freshMs: 12_000,
+      });
       setPrograms(data.programs || []);
       setSubmissions(data.submissions || []);
-    } catch {
-      setErrorMsg("Network error while loading submissions.");
+    } catch (err) {
+      if (!cached) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Network error while loading submissions."
+        );
+      }
     } finally {
       setLoading(false);
     }
-  }, [selectedProgramId]);
+  }, [endpoint]);
 
   useEffect(() => {
     loadSubmissions();

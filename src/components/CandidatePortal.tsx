@@ -10,6 +10,7 @@ import PointsLeaderboardPanel from "@/components/PointsLeaderboardPanel";
 const CandidateQuestionBankPanel = dynamic(() => import("@/components/CandidateQuestionBankPanel"), { ssr: false, loading: () => <div className="panel"><div className="empty">Loading Question Bank & Editor...</div></div> });
 import ProgramChatPanel from "@/components/ProgramChatPanel";
 import type { Profile } from "@/lib/types";
+import { fetchAndCacheJson } from "@/lib/clientCache";
 
 function initials(name: string) {
   return (
@@ -108,9 +109,10 @@ export default function CandidatePortal({
   const syncMyPoints = useCallback(async () => {
     try {
       const qs = profile.program_id ? `?programId=${encodeURIComponent(profile.program_id)}` : "";
-      const res = await fetch(`/api/leaderboard/points${qs}`, { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await fetchAndCacheJson<{
+        mySummary?: { totalPoints?: number; rankTitle?: string };
+        leaderboard?: Array<{ candidateId?: string; totalPoints?: number; rankTitle?: string }>;
+      }>(`/api/leaderboard/points${qs}`, { force: true });
       const me =
         data.mySummary ||
         (data.leaderboard ?? []).find(
