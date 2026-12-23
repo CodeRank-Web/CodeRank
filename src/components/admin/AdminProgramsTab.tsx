@@ -6,7 +6,7 @@ import type { AdminTab } from "./types";
 
 interface AdminProgramsTabProps {
   programs: Program[];
-  activeProgram: Program | undefined;
+  activeProgram: Program | null | undefined;
   activeProgramId: string;
   isSuperAdmin: boolean;
   newProgName: string;
