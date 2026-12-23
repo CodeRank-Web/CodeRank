@@ -5,6 +5,7 @@ import { LiveKitRoom, RoomAudioRenderer } from "@livekit/components-react";
 import { Room, RoomEvent, VideoPresets } from "livekit-client";
 import "@livekit/components-styles";
 import type { LiveRoomPanelProps, SessionState } from "./live/types";
+import { ReviewRoomManager } from "./live/ReviewRoomManager";
 import { MeetWorkspace } from "./live/MeetWorkspace";
 import { IdleRoomGuard } from "./live/IdleRoomGuard";
 
@@ -612,14 +613,12 @@ export default function LiveRoomPanel({
           </div>
         )}
         {roomKind === "review" && (
-          <div className="field full">
-            <label>Review room code</label>
-            <input
-              value={reviewCode}
-              onChange={(e) => setReviewCode(e.target.value)}
-              placeholder="e.g. pod-3-debugging or candidate-review"
-            />
-          </div>
+          <ReviewRoomManager
+            isAdmin={Boolean(isAdmin)}
+            programId={selectedProgramId}
+            selectedSlug={reviewCode}
+            onSelectSlug={setReviewCode}
+          />
         )}
       </div>
       {errText && (

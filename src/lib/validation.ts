@@ -210,3 +210,17 @@ export const roomTokenSchema = z.object({
   roomKind: z.enum(["program", "review"]).optional(),
   roomSlug: z.string().optional(),
 });
+
+export const createReviewRoomSchema = z.object({
+  title: z.string().trim().min(1).max(80).optional(),
+  programId: z.string().uuid().optional().nullable(),
+  participantIds: z.array(z.string().uuid()).min(1, "Select at least one participant to invite.").max(20),
+  expiresInHours: z.coerce.number().int().min(1).max(72).optional(),
+});
+
+export const updateReviewRoomSchema = z.object({
+  roomId: z.string().uuid(),
+  status: z.enum(["active", "ended"]).optional(),
+  addParticipantIds: z.array(z.string().uuid()).max(20).optional(),
+  removeParticipantId: z.string().uuid().optional(),
+});

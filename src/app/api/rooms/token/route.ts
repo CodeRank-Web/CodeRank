@@ -33,18 +33,66 @@ export async function POST(request: Request) {
 
   if (body.roomKind === "review") {
     const cleanSlug = (body.roomSlug || "")
+      .trim()
       .toLowerCase()
       .replace(/[^a-z0-9-_]/g, "")
       .slice(0, 48);
     if (!cleanSlug) {
       return NextResponse.json(
-        { error: "Enter a room code for 1-on-1 screen review." },
+        { error: "Select or enter an invited review room code." },
         { status: 400 }
       );
     }
-    const prefix = isAdmin ? "review" : auth.profile.program_id ? `prog-${auth.profile.program_id}` : "review";
-    roomName = `${prefix}-${cleanSlug}`;
-    roomLabel = `Screen Review · ${cleanSlug}`;
+
+    const { data: reviewRoom, error: roomErr } = await admin
+      .from("review_rooms")
+      .select("id, slug, title, status, expires_at")
+      .eq("slug", cleanSlug)
+      .maybeSingle();
+
+    if (roomErr) {
+      return NextResponse.json(
+        { error: "Failed to verify review room authorization." },
+        { status: 500 }
+      );
+    }
+
+    if (
+      !reviewRoom ||
+      reviewRoom.status !== "active" ||
+      new Date(reviewRoom.expires_at).getTime() <= Date.now()
+    ) {
+      return NextResponse.json(
+        { error: "Review room not found or has ended." },
+        { status: 404 }
+      );
+    }
+
+    if (!isAdmin) {
+      const { data: membership, error: memErr } = await admin
+        .from("review_room_participants")
+        .select("user_id")
+        .eq("room_id", reviewRoom.id)
+        .eq("user_id", auth.profile.id)
+        .maybeSingle();
+
+      if (memErr) {
+        return NextResponse.json(
+          { error: "Failed to verify review room invitation." },
+          { status: 500 }
+        );
+      }
+
+      if (!membership) {
+        return NextResponse.json(
+          { error: "You are not invited to this private review room." },
+          { status: 403 }
+        );
+      }
+    }
+
+    roomName = `review-${reviewRoom.id}`;
+    roomLabel = `${reviewRoom.title || "Screen Review"} · ${reviewRoom.slug}`;
   } else {
     const targetProgramId = isAdmin
       ? body.programId?.trim() || ""

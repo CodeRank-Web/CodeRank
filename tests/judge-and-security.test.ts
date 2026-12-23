@@ -33,6 +33,16 @@ describe("codeRunner security & judge guarantees", () => {
     expect(runRouteSrc).not.toContain("?? allCases[0]");
   });
 
+  it("enforces DB-backed participant authorization for LiveKit review rooms", () => {
+    const tokenRouteSrc = fs.readFileSync(
+      path.resolve(__dirname, "../src/app/api/rooms/token/route.ts"),
+      "utf8"
+    );
+    expect(tokenRouteSrc).toContain("review_rooms");
+    expect(tokenRouteSrc).toContain("review_room_participants");
+    expect(tokenRouteSrc).not.toContain("prog-${auth.profile.program_id}");
+  });
+
   it("masks stdout and stderr for hidden test cases even if upstream returns them", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const u = String(url);
