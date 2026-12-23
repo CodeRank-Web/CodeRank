@@ -123,8 +123,7 @@ export function AdminQuestionsTab({
           </div>
           <div className="field">
             <label>Sample stdin (visible to candidates)</label>
-            <textarea value={qSampleIn} onChange={(e) => setQSampleIn(e.target.value)} placeholder={"4 9
-2 7 11 15"} />
+            <textarea value={qSampleIn} onChange={(e) => setQSampleIn(e.target.value)} placeholder={"4 9\n2 7 11 15"} />
           </div>
           <div className="field">
             <label>Sample expected stdout</label>
