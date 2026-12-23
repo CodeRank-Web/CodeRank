@@ -25,6 +25,14 @@ describe("codeRunner security & judge guarantees", () => {
     expect(src).not.toMatch(/wandbox\.org/i);
   });
 
+  it("never falls back to allCases[0] in run mode (prevents hidden test input leak)", () => {
+    const runRouteSrc = fs.readFileSync(
+      path.resolve(__dirname, "../src/app/api/candidate/questions/run/route.ts"),
+      "utf8"
+    );
+    expect(runRouteSrc).not.toContain("?? allCases[0]");
+  });
+
   it("masks stdout and stderr for hidden test cases even if upstream returns them", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const u = String(url);

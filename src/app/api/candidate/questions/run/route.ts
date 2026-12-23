@@ -167,7 +167,7 @@ export async function POST(request: Request) {
 
   // MODE 1: Quick "Run Code" — executes with custom input or first visible sample case
   if (mode === "run") {
-    const firstVisible = allCases.find((c) => !c.isHidden) ?? allCases[0];
+    const firstVisible = allCases.find((c) => !c.isHidden);
     const stdinToUse =
       typeof body.customInput === "string" && body.customInput.length > 0
         ? body.customInput
