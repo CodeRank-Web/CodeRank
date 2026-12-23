@@ -9,7 +9,6 @@ import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import dynamic from "next/dynamic";
 const LiveRoomPanel = dynamic(() => import("@/components/LiveRoomPanel"), { ssr: false, loading: () => <div className="panel"><div className="empty">Loading Live Room...</div></div> });
-import QuestionBankUploadBox from "@/components/QuestionBankUploadBox";
 import EditQuestionModal from "@/components/admin/EditQuestionModal";
 import AdminCodeSubmissionsPanel from "@/components/AdminCodeSubmissionsPanel";
 import AdminSubmissionsPointsPanel from "@/components/AdminSubmissionsPointsPanel";
@@ -25,112 +24,20 @@ import type {
   PlatformSettings,
 } from "@/lib/types";
 
-type AdminTab =
-  | "overview"
-  | "programs"
-  | "candidates"
-  | "questions"
-  | "submissions"
-  | "leaderboard"
-  | "worldview"
-  | "tasks"
-  | "chat"
-  | "zip_submissions"
-  | "live"
-  | "bans"
-  | "settings";
+import {
+  initials,
+  PROGRAMMING_LANGUAGES,
+  type AdminInitialData,
+  type AdminTab,
+  type OverviewData,
+} from "./admin/types";
+import { AdminOverviewTab } from "./admin/AdminOverviewTab";
+import { AdminCandidatesTab } from "./admin/AdminCandidatesTab";
+import { AdminQuestionsTab } from "./admin/AdminQuestionsTab";
+import { AdminProgramsTab } from "./admin/AdminProgramsTab";
+import { AdminSettingsTab } from "./admin/AdminSettingsTab";
 
-export interface OverviewData {
-  stats: {
-    totalCandidates: number;
-    pendingApprovals: number;
-    totalQuestions?: number;
-    activeTasks?: number;
-    totalSubmissions: number;
-  };
-  recentCandidates: Profile[];
-  recentTasks?: Array<{
-    id: string;
-    title: string;
-    points: number;
-    due_at: string | null;
-    assigned_count: number;
-    completed_count: number;
-  }>;
-  topLeaders: Array<{
-    id: string;
-    full_name: string;
-    email: string;
-    rank_title: string;
-    points: number;
-    task_points?: number;
-    question_points?: number;
-    solved_questions?: number;
-    completed_tasks?: number;
-  }>;
-}
-
-function initials(name: string) {
-  return name
-    .split(" ")
-    .filter(Boolean)
-    .map((x) => x[0]?.toUpperCase())
-    .slice(0, 2)
-    .join("") || "CR";
-}
-
-function fmtDate(iso: string) {
-  if (!iso) return "Not set";
-  return new Date(iso).toLocaleString();
-}
-
-
-export interface AdminInitialData {
-  programs: Program[];
-  overview: OverviewData | null;
-  candidates?: Profile[];
-  questions?: Question[];
-  leaderboard?: Profile[];
-  settings?: PlatformSettings | null;
-  deferredHydration?: boolean;
-}
-
-const PROGRAMMING_LANGUAGES = [
-  "JavaScript", "TypeScript", "Python", "C++", "C", "Java", "C#", "Go", "Rust", "Kotlin",
-  "Swift", "Dart", "PHP", "Ruby", "Scala", "R", "Perl", "Lua", "Bash", "SQL",
-  "Haskell", "Elixir", "Erlang", "Clojure", "OCaml", "F#", "Groovy", "Zig", "Nim", "Crystal",
-  "D", "Julia", "Pascal", "Fortran", "Lisp", "Prolog", "COBOL", "Objective-C", "Visual Basic.NET", "Assembly",
-] as const;
-
-const ALL_LANGUAGE_OPTIONS = ["All", ...PROGRAMMING_LANGUAGES] as const;
-
-function isLanguageChecked(selected: string[], lang: string): boolean {
-  const isLegacyAllOnly = selected.length === 1 && selected[0] === "All";
-  if (lang === "All") {
-    return isLegacyAllOnly || PROGRAMMING_LANGUAGES.every((l) => selected.includes(l));
-  }
-  return isLegacyAllOnly || selected.includes(lang);
-}
-
-function toggleLanguageSelection(current: string[], lang: string, checked: boolean): string[] {
-  const isLegacyAllOnly = current.length === 1 && current[0] === "All";
-  const base = isLegacyAllOnly
-    ? [...PROGRAMMING_LANGUAGES]
-    : current.filter((x) => x !== "All");
-
-  if (lang === "All") {
-    return checked ? ["All", ...PROGRAMMING_LANGUAGES] : [];
-  }
-
-  const next = checked
-    ? Array.from(new Set([...base, lang]))
-    : base.filter((x) => x !== lang);
-
-  if (PROGRAMMING_LANGUAGES.every((l) => next.includes(l))) {
-    return ["All", ...PROGRAMMING_LANGUAGES];
-  }
-  return next;
-}
+export type { OverviewData, AdminInitialData };
 
 export default function AdminConsole({
   adminProfile,
@@ -970,459 +877,63 @@ export default function AdminConsole({
           {/* OVERVIEW */}
           {(visitedTabs.overview || tab === "overview") && (
             <section style={{ display: tab === "overview" ? "block" : "none" }}>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">ADMIN CONSOLE</div>
-                  <h1>Welcome, {adminProfile.full_name.split(" ")[0]}</h1>
-                  <p className="sub">Live overview across your community tasks and question bank.</p>
-                </div>
-                <button
-                  className="btn"
-                  onClick={() => setTab("tasks")}
-                >
-                  ＋ Manage tasks
-                </button>
-              </div>
-
-              <div className="stats">
-                <div className="card">
-                  <div className="stat-top">Total members <span>♙</span></div>
-                  <div className="stat-num">{overview?.stats.totalCandidates ?? 0}</div>
-                  <div className="trend">Synced with Supabase Auth</div>
-                </div>
-                <div className="card">
-                  <div className="stat-top">Pending approvals <span>◷</span></div>
-                  <div className="stat-num">{overview?.stats.pendingApprovals ?? 0}</div>
-                  <div className="muted" style={{ fontSize: 11 }}>Awaiting your review</div>
-                </div>
-                <div className="card">
-                  <div className="stat-top">Active tasks <span>📋</span></div>
-                  <div className="stat-num">{overview?.stats.activeTasks ?? 0}</div>
-                  <div className="muted" style={{ fontSize: 11 }}>
-                    {overview?.stats.totalQuestions ?? 0} questions in bank
-                  </div>
-                </div>
-                <div className="card">
-                  <div className="stat-top">Total submissions <span>▣</span></div>
-                  <div className="stat-num">{overview?.stats.totalSubmissions ?? 0}</div>
-                  <div className="muted" style={{ fontSize: 11 }}>Code &amp; task completions</div>
-                </div>
-              </div>
-
-              <div className="grid2">
-                <div className="card">
-                  <h3>Recent sign-ups</h3>
-                  <p className="hint">Approve verified Gmail accounts before they access tasks and question bank.</p>
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr><th>CANDIDATE</th><th>STATUS</th><th>ACTION</th></tr>
-                      </thead>
-                      <tbody>
-                        {(overview?.recentCandidates ?? []).map((c) => (
-                          <tr key={c.id}>
-                            <td>
-                              <div className="person">
-                                <div className="mini">{initials(c.full_name)}</div>
-                                <div>
-                                  <strong>{c.full_name}</strong>
-                                  <div className="muted" style={{ fontSize: 11 }}>{c.email}</div>
-                                </div>
-                              </div>
-                            </td>
-                            <td>
-                              <span className={`status ${c.status}`}>{c.status}</span>
-                            </td>
-                            <td>
-                              {c.status === "pending" ? (
-                                <button
-                                  className="btn success small"
-                                  onClick={() => updateCandidate(c.id, { status: "approved" })}
-                                 type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Approving..." : "Approve"}</button>
-                              ) : (
-                                <span className="muted">—</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                        {!overview?.recentCandidates.length && (
-                          <tr><td colSpan={3} className="empty">No users yet.</td></tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                  <div style={{ marginTop: 14 }}>
-                    <button className="btn secondary small" onClick={() => setTab("candidates")}>
-                      View all candidates →
-                    </button>
-                  </div>
-                </div>
-
-                <div className="card">
-                  <h3>Recent tasks</h3>
-                  <p className="hint">Latest allocated tasks across your program.</p>
-                  <div className="list">
-                    {(overview?.recentTasks ?? []).map((t) => (
-                      <div className="list-item" key={t.id}>
-                        <div>
-                          <strong>{t.title}</strong>
-                          <small>
-                            {t.completed_count}/{t.assigned_count} completed · {t.points} pts
-                          </small>
-                        </div>
-                        <button
-                          className="btn secondary small"
-                          onClick={() => setTab("tasks")}
-                        >
-                          Open →
-                        </button>
-                      </div>
-                    ))}
-                    {!(overview?.recentTasks?.length) && (
-                      <div className="empty">No tasks created yet.</div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="card" style={{ marginTop: 16 }}>
-                <h3>Leaderboard snapshot</h3>
-                <p className="hint">Top performers across tasks and question bank.</p>
-                {(overview?.topLeaders ?? []).map((c, i) => (
-                  <div className="leader" key={c.id}>
-                    <div className="medal">{i === 0 ? "♛" : i + 1}</div>
-                    <div className="person">
-                      <div className="mini">{initials(c.full_name)}</div>
-                      <div>
-                        <strong>{c.full_name}</strong>
-                        <small className="muted" style={{ display: "block" }}>
-                          {c.rank_title} · {c.completed_tasks ?? 0} tasks · {c.solved_questions ?? 0} solved
-                        </small>
-                      </div>
-                    </div>
-                    <div className="progress">
-                      <span style={{ width: `${Math.min(100, Math.round((c.points / maxPoints) * 100))}%` }} />
-                    </div>
-                    <div className="rank">{c.points} pts</div>
-                  </div>
-                ))}
-                {!(overview?.topLeaders?.length) && <div className="empty">No approved candidates yet.</div>}
-                <div style={{ marginTop: 12 }}>
-                  <button className="btn secondary small" onClick={() => setTab("leaderboard")}>
-                    Open leaderboard →
-                  </button>
-                </div>
-              </div>
+              <AdminOverviewTab
+                adminProfile={adminProfile}
+                overview={overview}
+                maxPoints={maxPoints}
+                busyAction={busyAction}
+                onSetTab={setTab}
+                onUpdateCandidate={updateCandidate}
+              />
             </section>
           )}
 
           {/* CANDIDATES */}
           {(visitedTabs.candidates || tab === "candidates") && (
             <section style={{ display: tab === "candidates" ? "block" : "none" }}>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">ACCESS CONTROL</div>
-                  <h1>Candidates</h1>
-                  <p className="sub">Approve verified Gmail accounts before they can access tasks and the question bank.</p>
-                </div>
-                <button
-                  className="btn secondary"
-                  onClick={() => {
-                    navigator.clipboard.writeText(window.location.origin);
-                    notify("Portal sign-in link copied to clipboard!");
-                  }}
-                >
-                  Copy invite link
-                </button>
-              </div>
-
-              <div className="panel">
-                <h3>Pending access requests</h3>
-                <p className="hint">New members who signed in with Google appear here automatically.</p>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr><th>NAME</th><th>GMAIL</th><th>REQUESTED</th><th>STATUS</th><th>ACTION</th></tr>
-                    </thead>
-                    <tbody>
-                      {pendingCandidates.map((c) => (
-                        <tr key={c.id}>
-                          <td>
-                            <div className="person">
-                              <div className="mini">{initials(c.full_name)}</div>
-                              <strong>{c.full_name}</strong>
-                            </div>
-                          </td>
-                          <td>{c.email}</td>
-                          <td className="muted">{fmtDate(c.created_at)}</td>
-                          <td><span className="status pending">PENDING</span></td>
-                          <td>
-                            <div className="actions">
-                              <button className="btn success small" onClick={() => updateCandidate(c.id, { status: "approved" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Approving..." : "Approve"}</button>
-                              <button className="btn danger small" onClick={() => updateCandidate(c.id, { status: "rejected" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Updating..." : "Reject"}</button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                      {pendingCandidates.length === 0 && (
-                        <tr><td colSpan={5} className="empty">No pending requests.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div className="panel">
-                <h3>Approved members</h3>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr><th>MEMBER</th><th>EMAIL</th><th>ROLE</th><th>PROGRAM</th><th>RANK</th><th>POINTS</th><th>ACTION</th></tr>
-                    </thead>
-                    <tbody>
-                      {approvedCandidates.map((c) => (
-                        <tr key={c.id}>
-                          <td>
-                            <div className="person">
-                              <div className="mini">{initials(c.full_name)}</div>
-                              <strong>{c.full_name}</strong>
-                            </div>
-                          </td>
-                          <td>{c.email}</td>
-                          <td><span className="pill">{c.role}</span></td>
-                          <td>
-                            {c.role === "admin" || c.role === "superadmin" ? (
-                              <span className="pill">All programs</span>
-                            ) : isSuperAdmin || adminProfile.role === "admin" ? (
-                              <select
-                                value={c.program_id ?? ""}
-                                onChange={(e) =>
-                                  updateCandidate(c.id, { program_id: e.target.value })
-                                }
-                                style={{
-                                  background: "#0d1511",
-                                  color: "var(--text)",
-                                  border: "1px solid var(--line)",
-                                  borderRadius: 8,
-                                  padding: "4px 8px",
-                                  fontSize: 12,
-                                }}
-                              >
-                                <option value="" disabled>Unassigned</option>
-                                {programs.map((p) => (
-                                  <option key={p.id} value={p.id}>{p.name}</option>
-                                ))}
-                              </select>
-                            ) : (
-                              <span className="pill">{c.programs?.name ?? "Unassigned"}</span>
-                            )}
-                          </td>
-                          <td className="rank">{c.rank_title}</td>
-                          <td>{c.points}</td>
-                          <td>
-                            <div className="actions">
-                              {c.role === "candidate" && (
-                                <button className="btn secondary small" onClick={() => setConfirmActionModal({ candidateId: c.id, name: c.full_name || c.email || "this member", email: c.email || "", role: c.role, action: "make_admin" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Make admin"}</button>
-                              )}
-                              {isSuperAdmin && c.role === "admin" && c.id !== adminProfile.id && (
-                                <button className="btn secondary small" onClick={() => updateCandidate(c.id, { role: "candidate" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Set candidate"}</button>
-                              )}
-                              {c.id !== adminProfile.id && c.role !== "superadmin" && (
-                                <button className="btn danger small" onClick={() => setConfirmActionModal({ candidateId: c.id, name: c.full_name || c.email || "this member", email: c.email || "", role: c.role, action: "revoke" })} type="button" disabled={busyAction === `cand:${c.id}`}>{busyAction === `cand:${c.id}` ? "Saving..." : "Revoke"}</button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+              <AdminCandidatesTab
+                adminProfile={adminProfile}
+                isSuperAdmin={isSuperAdmin}
+                programs={programs}
+                pendingCandidates={pendingCandidates}
+                approvedCandidates={approvedCandidates}
+                busyAction={busyAction}
+                onUpdateCandidate={updateCandidate}
+                onOpenConfirmAction={setConfirmActionModal}
+                notify={notify}
+              />
             </section>
           )}
 
           {/* QUESTIONS */}
           {(visitedTabs.questions || tab === "questions") && (
             <section style={{ display: tab === "questions" ? "block" : "none" }}>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">CONTENT LIBRARY</div>
-                  <h1>Question bank</h1>
-                  <p className="sub">Upload CSV/PDF question sets or author questions with hidden test cases.</p>
-                </div>
-              </div>
-              <QuestionBankUploadBox
+              <AdminQuestionsTab
                 programs={programs}
-                defaultProgramId={activeProgramId}
-                onUploaded={() => { void refreshQuestions(); }}
+                activeProgramId={activeProgramId}
+                questions={questions}
+                busyAction={busyAction}
+                qTitle={qTitle}
+                setQTitle={setQTitle}
+                qDifficulty={qDifficulty}
+                setQDifficulty={setQDifficulty}
+                qStatement={qStatement}
+                setQStatement={setQStatement}
+                qLanguages={qLanguages}
+                setQLanguages={setQLanguages}
+                qPoints={qPoints}
+                setQPoints={setQPoints}
+                qSampleIn={qSampleIn}
+                setQSampleIn={setQSampleIn}
+                qSampleOut={qSampleOut}
+                setQSampleOut={setQSampleOut}
+                qTestCases={qTestCases}
+                setQTestCases={setQTestCases}
+                onRefreshQuestions={refreshQuestions}
+                onCreateQuestion={handleCreateQuestion}
+                onEditQuestion={setEditingQuestion}
+                onDeleteQuestion={handleDeleteQuestion}
               />
-
-              <div className="panel">
-                <h3>Create question manually</h3>
-                <p className="hint">Define the statement, languages, sample I/O, and hidden grading test cases.</p>
-                <div className="form-grid">
-                  <div className="field">
-                    <label>Question title</label>
-                    <input value={qTitle} onChange={(e) => setQTitle(e.target.value)} placeholder="e.g. Valid Parentheses" />
-                  </div>
-                  <div className="field">
-                    <label>Difficulty</label>
-                    <select value={qDifficulty} onChange={(e) => setQDifficulty(e.target.value as "Easy" | "Medium" | "Hard")}>
-                      <option>Easy</option>
-                      <option>Medium</option>
-                      <option>Hard</option>
-                    </select>
-                  </div>
-                  <div className="field full">
-                    <label>Problem statement (describe stdin / stdout format clearly)</label>
-                    <textarea value={qStatement} onChange={(e) => setQStatement(e.target.value)} placeholder="Describe the problem, input format, and expected stdout..." />
-                  </div>
-                  <div className="field">
-                    <label>Allowed languages</label>
-                    <div className="actions">
-                      {ALL_LANGUAGE_OPTIONS.map((lang) => (
-                        <label className="checkbox-pill" key={lang}>
-                          <input
-                            type="checkbox"
-                            checked={isLanguageChecked(qLanguages, lang)}
-                            onChange={(e) =>
-                              setQLanguages((prev) =>
-                                toggleLanguageSelection(prev, lang, e.target.checked)
-                              )
-                            }
-                          />
-                          {lang}
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="field">
-                    <label>Points</label>
-                    <input type="number" min={1} value={qPoints} onChange={(e) => setQPoints(Number(e.target.value))} />
-                  </div>
-                  <div className="field">
-                    <label>Sample stdin (visible to candidates)</label>
-                    <textarea value={qSampleIn} onChange={(e) => setQSampleIn(e.target.value)} placeholder="4 9&#10;2 7 11 15" />
-                  </div>
-                  <div className="field">
-                    <label>Sample expected stdout</label>
-                    <textarea value={qSampleOut} onChange={(e) => setQSampleOut(e.target.value)} placeholder="0 1" />
-                  </div>
-
-                  <div className="field full">
-                    <label>Hidden / additional grading test cases</label>
-                    {qTestCases.map((tc, idx) => (
-                      <div className="tc-row" key={idx}>
-                        <textarea
-                          style={{ minHeight: 54 }}
-                          placeholder="stdin"
-                          value={tc.stdin}
-                          onChange={(e) => {
-                            const next = [...qTestCases];
-                            next[idx] = { ...tc, stdin: e.target.value };
-                            setQTestCases(next);
-                          }}
-                        />
-                        <textarea
-                          style={{ minHeight: 54 }}
-                          placeholder="expected stdout"
-                          value={tc.expected_stdout}
-                          onChange={(e) => {
-                            const next = [...qTestCases];
-                            next[idx] = { ...tc, expected_stdout: e.target.value };
-                            setQTestCases(next);
-                          }}
-                        />
-                        <input
-                          type="number"
-                          min={1}
-                          title="Weight"
-                          value={tc.weight}
-                          onChange={(e) => {
-                            const next = [...qTestCases];
-                            next[idx] = { ...tc, weight: Number(e.target.value) || 1 };
-                            setQTestCases(next);
-                          }}
-                        />
-                        <select
-                          value={tc.is_hidden ? "hidden" : "visible"}
-                          onChange={(e) => {
-                            const next = [...qTestCases];
-                            next[idx] = { ...tc, is_hidden: e.target.value === "hidden" };
-                            setQTestCases(next);
-                          }}
-                        >
-                          <option value="hidden">Hidden</option>
-                          <option value="visible">Sample</option>
-                        </select>
-                        <button
-                          className="btn danger small"
-                          onClick={() => setQTestCases((prev) => prev.filter((_, i) => i !== idx))}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                    <div>
-                      <button
-                        className="btn secondary small"
-                        onClick={() =>
-                          setQTestCases((prev) => [
-                            ...prev,
-                            { stdin: "", expected_stdout: "", weight: 2, is_hidden: true },
-                          ])
-                        }
-                      >
-                        ＋ Add test case
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div style={{ marginTop: 14 }}>
-                  <button className="btn" onClick={handleCreateQuestion} type="button" disabled={busyAction === "create-question"}>{busyAction === "create-question" ? "Saving..." : "Save question"}</button>
-                </div>
-              </div>
-
-              <div className="panel">
-                <h3>
-                  Saved questions <span className="pill">{questions.length} questions</span>
-                </h3>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr><th>QUESTION</th><th>DIFFICULTY</th><th>LANGUAGES</th><th>TEST CASES</th><th>POINTS</th><th>ACTION</th></tr>
-                    </thead>
-                    <tbody>
-                      {questions.map((q) => (
-                        <tr key={q.id}>
-                          <td><strong>{q.title}</strong></td>
-                          <td>{q.difficulty}</td>
-                          <td className="muted">{q.allowed_languages.includes("All") ? "All" : q.allowed_languages.join(", ")}</td>
-                          <td className="muted">{q.test_cases?.length ?? 0} cases</td>
-                          <td>{q.points}</td>
-                          <td>
-                            <div className="actions" style={{ gap: 6 }}>
-                              <button
-                                className="btn secondary small"
-                                onClick={() => setEditingQuestion(q)}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                className="btn danger small"
-                                onClick={() => handleDeleteQuestion(q.id)}
-                               type="button" disabled={busyAction === `del-q:${q.id}`}>{busyAction === `del-q:${q.id}` ? "Deleting..." : "Delete"}</button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                      {questions.length === 0 && (
-                        <tr><td colSpan={6} className="empty">No questions in bank yet.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
             </section>
           )}
 
@@ -1458,86 +969,22 @@ export default function AdminConsole({
           {/* PROGRAMS (MULTI-PROGRAM MANAGEMENT) */}
           {(visitedTabs.programs || tab === "programs") && (
             <section style={{ display: tab === "programs" ? "block" : "none" }}>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">MULTI-PROGRAM ARCHITECTURE</div>
-                  <h1>Programs</h1>
-                  <p className="sub">
-                    Each program has isolated candidates, tasks, question banks, and leaderboards. All admins can access every program.
-                  </p>
-                </div>
-                {activeProgram && (
-                  <button className="btn secondary" onClick={() => setActiveProgramId("")}>
-                    Show all programs
-                  </button>
-                )}
-              </div>
-
-              {isSuperAdmin && (
-                <div className="panel">
-                  <h3>Create new program</h3>
-                  <p className="hint">Only superadmin can create or delete isolated programs.</p>
-                  <div className="form-grid">
-                    <div className="field">
-                      <label>Program name</label>
-                      <input
-                        value={newProgName}
-                        onChange={(e) => setNewProgName(e.target.value)}
-                        placeholder="e.g. DSA Cohort 2027"
-                      />
-                    </div>
-                    <div className="field">
-                      <label>Description</label>
-                      <input
-                        value={newProgDesc}
-                        onChange={(e) => setNewProgDesc(e.target.value)}
-                        placeholder="Short summary of this program"
-                      />
-                    </div>
-                  </div>
-                  <div style={{ marginTop: 12 }}>
-                    <button className="btn" onClick={handleCreateProgram} type="button" disabled={busyAction === "create-program"}>{busyAction === "create-program" ? "Creating..." : "＋ Create program"}</button>
-                  </div>
-                </div>
-              )}
-
-              <div className="panel">
-                <h3>Active programs ({programs.length})</h3>
-                <div className="list">
-                  {programs.map((p) => (
-                    <div className="list-item" key={p.id}>
-                      <div>
-                        <strong>
-                          {p.name}{" "}
-                          {activeProgramId === p.id && <span className="pill">Selected</span>}
-                        </strong>
-                        <small>
-                          {p.description || "Isolated program workspace"} · {p.candidate_count ?? 0} candidates · {p.question_count ?? 0} questions · {p.task_count ?? 0} tasks
-                        </small>
-                      </div>
-                      <div className="actions">
-                        <button
-                          className="btn secondary small"
-                          onClick={() => {
-                            setActiveProgramId(p.id);
-                            setTab("overview");
-                            notify(`Switched workspace to ${p.name}`);
-                          }}
-                        >
-                          Open workspace
-                        </button>
-                        {isSuperAdmin && programs.length > 1 && (
-                          <button
-                            className="btn danger small"
-                            onClick={() => handleDeleteProgram(p.id, p.name)}
-                           type="button" disabled={busyAction === `del-prog:${p.id}`}>{busyAction === `del-prog:${p.id}` ? "Deleting..." : "Delete"}</button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                  {programs.length === 0 && <div className="empty">No programs found.</div>}
-                </div>
-              </div>
+              <AdminProgramsTab
+                programs={programs}
+                activeProgram={activeProgram}
+                activeProgramId={activeProgramId}
+                isSuperAdmin={isSuperAdmin}
+                newProgName={newProgName}
+                setNewProgName={setNewProgName}
+                newProgDesc={newProgDesc}
+                setNewProgDesc={setNewProgDesc}
+                busyAction={busyAction}
+                onSetActiveProgramId={setActiveProgramId}
+                onSetTab={setTab}
+                onCreateProgram={handleCreateProgram}
+                onDeleteProgram={handleDeleteProgram}
+                notify={notify}
+              />
             </section>
           )}
 
@@ -1661,63 +1108,12 @@ export default function AdminConsole({
           {/* SETTINGS */}
           {(visitedTabs.settings || tab === "settings") && settings && (
             <section style={{ display: tab === "settings" ? "block" : "none" }}>
-              <div className="page-head">
-                <div>
-                  <div className="eyebrow">CONFIGURATION</div>
-                  <h1>Settings</h1>
-                  <p className="sub">Configure active languages for isolated sandbox judging.</p>
-                </div>
-              </div>
-
-              <div className="panel">
-                <h3>Supported programming languages</h3>
-                <p className="hint">Executed via OnlineCompiler.io isolated gVisor sandboxes.</p>
-                <div className="actions">
-                  {ALL_LANGUAGE_OPTIONS.map((lang) => (
-                    <label className="checkbox-pill" key={lang}>
-                      <input
-                        type="checkbox"
-                        checked={isLanguageChecked(settings.supported_languages, lang)}
-                        onChange={(e) =>
-                          setSettings({
-                            ...settings,
-                            supported_languages: toggleLanguageSelection(
-                              settings.supported_languages,
-                              lang,
-                              e.target.checked
-                            ),
-                          })
-                        }
-                      />
-                      {lang}
-                    </label>
-                  ))}
-                </div>
-                              <div className="actions" style={{ marginTop: 18 }}>
-                  <button
-                    type="button"
-                    className="btn primary"
-                    onClick={handleSaveSettings}
-                    disabled={busyAction === "save-settings"}
-                  >
-                    {busyAction === "save-settings" ? "Saving..." : "Save settings"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="panel">
-                <h3>Active judging &amp; rank ladder</h3>
-                <p className="hint" style={{ marginTop: 4 }}>
-                  Submissions are graded 100% by test cases (Easy = 5 pts, Medium = 10 pts, Hard = 15 pts; practice re-solves = 0 pts). Ranks promote automatically from total points and completed items:
-                </p>
-                <div className="actions" style={{ marginTop: 10, flexWrap: "wrap", gap: 8 }}>
-                  <span className="pill">Beginner · 0+ pts</span>
-                  <span className="pill">Apprentice · 40+ pts &amp; 2+ items</span>
-                  <span className="pill">Specialist · 100+ pts &amp; 5+ items</span>
-                  <span className="pill">Expert · 200+ pts &amp; 10+ items</span>
-                  <span className="pill">Grandmaster · 300+ pts &amp; 15+ items</span>
-                </div>
-              </div>
+              <AdminSettingsTab
+                settings={settings}
+                onChangeSettings={setSettings}
+                busyAction={busyAction}
+                onSaveSettings={handleSaveSettings}
+              />
             </section>
           )}
         </div>
