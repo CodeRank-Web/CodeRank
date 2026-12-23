@@ -67,7 +67,7 @@ coderank-fullstack/
 │   ├── components/          # Modular UI panels (AdminConsole, CandidatePortal, LiveRoomPanel, etc.)
 │   ├── lib/                 # Auth, points/RPC, clientCache, codeRunner, languages, CSV export, Supabase clients
 │   └── middleware.ts        # Session & route access middleware
-├── supabase/                # Database schema, RLS audit, and Realtime/speed SQL migrations
+├── supabase/migrations/     # Single source of truth for DB schema, triggers, storage & realtime
 ├── vercel.json              # Vercel Function region alignment (dub1)
 └── .env.example             # Required environment variables template
 ```
@@ -95,14 +95,21 @@ Required variables:
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Your Supabase anon/public key
 - `SUPABASE_SERVICE_ROLE_KEY` — Server-only Supabase service role key
 - `ONLINECOMPILER_API_KEY` — API key for OnlineCompiler.io gVisor execution
-- `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `NEXT_PUBLIC_LIVEKIT_URL` — LiveKit Cloud credentials
+- `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `LIVEKIT_URL` — LiveKit Cloud credentials
 
 ### 3. Database Setup (Supabase)
-Run the SQL scripts in `supabase/` inside your **Supabase SQL Editor** in order:
-1. `supabase/schema.sql` — Core tables, triggers, and base policies
-2. `supabase/supabase_p0_rls_audit.sql` — Row-Level Security hardening
-3. `supabase/supabase_realtime_and_speed.sql` — Realtime publications and performance indexes
-4. `supabase/supabase_realtime_submissions.sql` — Submission log realtime & indexing
+All database schema, RLS policies, auth triggers, storage buckets, realtime publications, and default settings live in `supabase/migrations/`.
+
+**Local development (Docker + Supabase CLI):**
+```bash
+npx supabase start
+npx supabase db reset
+```
+
+**New hosted Supabase project:**
+```bash
+npx supabase db push --db-url "postgresql://postgres:<PASSWORD>@db.<PROJECT-REF>.supabase.co:5432/postgres"
+```
 
 ### 4. Run Locally
 ```bash
