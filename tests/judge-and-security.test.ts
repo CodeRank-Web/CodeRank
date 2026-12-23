@@ -41,6 +41,16 @@ describe("codeRunner security & judge guarantees", () => {
     expect(tokenRouteSrc).toContain("review_rooms");
     expect(tokenRouteSrc).toContain("review_room_participants");
     expect(tokenRouteSrc).not.toContain("prog-${auth.profile.program_id}");
+    expect(tokenRouteSrc).not.toContain('ttl: "4h"');
+    expect(tokenRouteSrc).toContain('ttl: "5m"');
+
+    const reviewRouteSrc = fs.readFileSync(
+      path.resolve(__dirname, "../src/app/api/rooms/review/route.ts"),
+      "utf8"
+    );
+    expect(reviewRouteSrc).toContain("RoomServiceClient");
+    expect(reviewRouteSrc).toContain("deleteRoom");
+    expect(reviewRouteSrc).toContain("removeParticipant");
   });
 
   it("masks stdout and stderr for hidden test cases even if upstream returns them", async () => {

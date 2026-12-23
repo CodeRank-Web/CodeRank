@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
+import { RoomServiceClient } from "livekit-server-sdk";
 import { isAdminRole, requireAdmin, requireApprovedUser } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -9,6 +10,23 @@ import {
 } from "@/lib/validation";
 
 export const runtime = "nodejs";
+
+function getLiveKitRoomService(): RoomServiceClient | null {
+  const rawUrl = process.env.LIVEKIT_URL?.trim();
+  const apiKey = process.env.LIVEKIT_API_KEY?.trim();
+  const apiSecret = process.env.LIVEKIT_API_SECRET?.trim();
+  if (!rawUrl || !apiKey || !apiSecret) return null;
+  const httpUrl = rawUrl
+    .replace(/^wss:\/\//i, "https://")
+    .replace(/^ws:\/\//i, "http://");
+  return new RoomServiceClient(httpUrl, apiKey, apiSecret);
+}
+
+function isLiveKitNotFoundError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /not found|does not exist|404/i.test(msg);
+}
+
 
 export async function GET(request: Request) {
   const auth = await requireApprovedUser();
@@ -212,6 +230,8 @@ export async function PATCH(request: Request) {
   const body = parsed.data;
 
   const admin = createAdminClient();
+  const livekitRoomName = `review-${body.roomId}`;
+  const roomService = getLiveKitRoomService();
 
   if (body.status) {
     const { error } = await admin
@@ -220,6 +240,16 @@ export async function PATCH(request: Request) {
       .eq("id", body.roomId);
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    if (body.status === "ended" && roomService) {
+      try {
+        await roomService.deleteRoom(livekitRoomName);
+      } catch (err) {
+        if (!isLiveKitNotFoundError(err)) {
+          console.error("[review-room] LiveKit deleteRoom failed:", err);
+        }
+      }
     }
   }
 
@@ -245,6 +275,16 @@ export async function PATCH(request: Request) {
       .eq("user_id", body.removeParticipantId);
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    if (roomService) {
+      try {
+        await roomService.removeParticipant(livekitRoomName, body.removeParticipantId);
+      } catch (err) {
+        if (!isLiveKitNotFoundError(err)) {
+          console.error("[review-room] LiveKit removeParticipant failed:", err);
+        }
+      }
     }
   }
 

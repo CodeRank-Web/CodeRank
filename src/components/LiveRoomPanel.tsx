@@ -162,7 +162,7 @@ export default function LiveRoomPanel({
       opts: { programId?: string; kind: "program" | "review"; slug?: string; silent?: boolean }
     ): Promise<{ session: SessionState; room: Room } | null> => {
       const existing = prewarmedRef.current;
-      if (existing && existing.key === targetKey && Date.now() - existing.fetchedAt < 90 * 60_000) {
+      if (existing && existing.key === targetKey && Date.now() - existing.fetchedAt < 3 * 60_000) {
         return { session: existing.session, room: existing.room };
       }
 

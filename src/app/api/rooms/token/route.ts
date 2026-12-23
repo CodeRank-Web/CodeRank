@@ -134,7 +134,7 @@ export async function POST(request: Request) {
   const token = new AccessToken(apiKey, apiSecret, {
     identity: auth.profile.id,
     name: auth.profile.full_name,
-    ttl: "4h",
+    ttl: "5m",
     metadata: JSON.stringify({
       role: auth.profile.role,
       email: auth.profile.email,
